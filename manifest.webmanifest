@@ -1,0 +1,14 @@
+{
+  "name": "Bsky Tools",
+  "short_name": "Bsky Tools",
+  "description": "Centro de control para dar likes a seguidores en Bluesky.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0b0d16",
+  "theme_color": "#5b6cff",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

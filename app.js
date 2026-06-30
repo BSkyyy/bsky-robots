@@ -1,0 +1,281 @@
+import { SUPABASE_URL, SUPABASE_ANON } from './supabase-config.js';
+import { supa, signInPassword, refreshToken } from './lib/supa.js';
+import { findBigFollowers, getProfile } from './lib/bsky.js';
+import * as store from './store.js';
+
+const $ = (id) => document.getElementById(id);
+const fmt = (n) => Number(n || 0).toLocaleString('es-ES');
+function el(tag, props = {}, kids = []) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === 'class') n.className = v; else if (k === 'html') n.innerHTML = v;
+    else if (k.startsWith('on') && typeof v === 'function') n.addEventListener(k.slice(2), v);
+    else if (v === true) n.setAttribute(k, ''); else if (v !== false && v != null) n.setAttribute(k, v);
+  }
+  for (const c of [].concat(kids)) { if (c == null) continue; n.append(c.nodeType ? c : document.createTextNode(String(c))); }
+  return n;
+}
+const av = (url, cls = 'avatar') => url ? el('img', { class: cls, src: url, loading: 'lazy', alt: '' }) : el('div', { class: cls });
+let toastT; const toast = (m) => { const t = $('toast'); t.textContent = m; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, 2800); };
+
+let bots = [], active = null, targets = [], summary = null, discoverResults = [], keywords = [];
+const db = () => supa(SUPABASE_URL, SUPABASE_ANON, store.token());
+
+// ---- auth ----
+async function ensureAuth() {
+  if (store.isLoggedIn() && store.isExpired() && store.get().refresh_token) {
+    try { const d = await refreshToken(SUPABASE_URL, SUPABASE_ANON, store.get().refresh_token); store.setSession(d); } catch { store.clear(); }
+  }
+}
+$('loginForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const btn = $('loginBtn'), err = $('loginError'); err.hidden = true; btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Entrando…';
+  try { const d = await signInPassword(SUPABASE_URL, SUPABASE_ANON, $('email').value.trim(), $('password').value); store.setSession(d); $('password').value = ''; await boot(); }
+  catch (ex) { err.textContent = ex.message; err.hidden = false; } finally { btn.disabled = false; btn.textContent = 'Entrar'; }
+});
+$('logoutBtn').addEventListener('click', () => { store.clear(); showLogin(); });
+
+function showLogin() { $('loginView').hidden = false; $('appView').hidden = true; $('bottomBar').hidden = true; $('logoutBtn').hidden = true; }
+
+async function boot() {
+  store.load(); await ensureAuth();
+  if (!store.isLoggedIn()) return showLogin();
+  $('loginView').hidden = true; $('appView').hidden = false; $('bottomBar').hidden = false; $('logoutBtn').hidden = false;
+  await loadBots();
+}
+
+async function loadBots() {
+  try { bots = await db().select('bots', `owner=eq.${store.userId()}&order=created_at.asc&select=*`); }
+  catch (e) { toast('Error: ' + e.message); bots = []; }
+  if (!bots.length) { renderAcctBar(); renderEmptyNoBots(); return; }
+  if (!store.activeBot() || !bots.find((b) => b.id === store.activeBot())) store.setActiveBot(bots[0].id);
+  active = bots.find((b) => b.id === store.activeBot());
+  renderAcctBar();
+  await loadActiveData();
+  renderAll();
+}
+
+async function loadActiveData() {
+  try {
+    targets = await db().select('targets', `bot_id=eq.${active.id}&order=priority.asc&select=*`);
+    const conv = await db().select('target_conversion', `bot_id=eq.${active.id}&select=*`).catch(() => []);
+    const cmap = new Map(conv.map((c) => [c.target_id, c]));
+    targets.forEach((t) => { t._conv = cmap.get(t.id); });
+    const sum = await db().select('bot_summary', `bot_id=eq.${active.id}&select=*`).catch(() => []);
+    summary = sum[0] || {};
+  } catch (e) { toast('Error datos: ' + e.message); }
+}
+
+// ---- selector de cuenta (arriba) ----
+function renderAcctBar() {
+  const bar = $('acctBar');
+  bar.replaceChildren(
+    ...bots.map((b) => el('button', { class: 'acctpill' + (b.id === store.activeBot() ? ' active' : ''), onclick: () => switchBot(b.id) }, [
+      av(b.avatar, 'av'), '@' + b.handle.replace(/\.bsky\.social$/, ''),
+    ])),
+    el('button', { class: 'acctpill add', onclick: addBot }, '+ cuenta'),
+  );
+}
+async function switchBot(id) { store.setActiveBot(id); active = bots.find((b) => b.id === id); renderAcctBar(); await loadActiveData(); renderAll(); }
+
+async function addBot() {
+  const h = prompt('Handle de la otra cuenta (debe estar también en el secret BSKY_ACCOUNTS de GitHub):');
+  if (!h) return;
+  const handle = h.replace(/^@/, '').trim();
+  try {
+    let avatar = '', dn = handle; try { const p = await getProfile(handle); avatar = p?.avatar || ''; dn = p?.displayName || handle; } catch {}
+    const [b] = await db().insert('bots', [{ owner: store.userId(), handle, display_name: dn, avatar, warmup_start_at: new Date().toISOString() }]);
+    toast('✓ Cuenta añadida. Recuerda meter su contraseña en BSKY_ACCOUNTS.');
+    await loadBots(); store.setActiveBot(b.id); await switchBot(b.id);
+  } catch (e) { toast('No se pudo: ' + e.message); }
+}
+
+function renderEmptyNoBots() {
+  $('hero').innerHTML = ''; $('targetList').replaceChildren(); $('emptyMonitor').hidden = false;
+  $('emptyMonitor').innerHTML = '<div class="empty-emoji">🤖</div><p>No hay robots. Añade una cuenta arriba.</p>';
+}
+
+// ---- navegación ----
+document.querySelectorAll('.seg').forEach((seg) => seg.addEventListener('click', () => {
+  document.querySelectorAll('.seg').forEach((s) => s.classList.toggle('active', s === seg));
+  document.querySelectorAll('.screen').forEach((s) => s.hidden = s.dataset.screen !== seg.dataset.view);
+}));
+
+function renderAll() { renderMonitor(); renderSettings(); renderBottom(); }
+
+// ---- monitor ----
+function renderMonitor() {
+  if (!active) return;
+  $('dryBanner').hidden = !active.dry_run;
+  $('dryBanner').textContent = '🧪 Modo simulación: el robot decide a quién daría like pero no lo da. Apágalo en Ajustes para ir en vivo.';
+  const next = nextRunText();
+  $('hero').replaceChildren(
+    el('div', { class: 'big' }, [fmt(summary?.likes_totales || 0), ' ', el('small', {}, 'likes · @' + active.handle.replace(/\.bsky\.social$/, ''))]),
+    el('div', { class: 'sub' }, summary?.follow_back_pct != null ? `${summary.follow_back_pct}% te siguen ya · hoy ${fmt(summary?.likes_hoy || 0)} likes` : 'Aún sin datos de conversión.'),
+    el('div', { class: 'pills' }, [
+      el('span', { class: 'pill' }, `🎯 ${targets.length} objetivos`),
+      el('span', { class: 'pill' }, `⚡ ${active.likes_per_run_min}–${active.likes_per_run_max} ${fmtIv(active.interval_minutes)}`),
+      el('span', { class: 'pill' }, `⏱️ ${next}`),
+    ]),
+  );
+  $('emptyMonitor').hidden = targets.length > 0;
+  $('targetList').replaceChildren(...targets.map(targetCard));
+  renderFeed();
+}
+
+function targetCard(t) {
+  const total = t.followers_count || 0;
+  const pct = total ? Math.min(100, Math.round((t.handled / total) * 100)) : 0;
+  const fb = t._conv?.follow_back_pct;
+  const actions = [];
+  if (t.status === 'done') actions.push(el('button', { class: 'btn small', onclick: () => rescan(t) }, '↻ Buscar nuevos'));
+  actions.push(el('button', { class: 'btn small icon', onclick: () => removeTarget(t), title: 'Quitar' }, '🗑'));
+  return el('div', { class: 'camp' }, [
+    el('div', { class: 'camp-top' }, [
+      av(t.avatar),
+      el('div', { class: 'camp-id' }, [el('div', { class: 'camp-name' }, t.display_name || t.handle), el('div', { class: 'camp-handle' }, '@' + t.handle + ' · ' + fmt(total) + ' seg.')]),
+      el('span', { class: 'chip ' + (t.status === 'done' ? 'done' : 'queued') }, t.status === 'done' ? 'Completada' : 'En cola'),
+    ]),
+    el('div', { class: 'bar' }, el('i', { style: 'width:' + pct + '%' })),
+    el('div', { class: 'camp-meta' }, [
+      el('span', {}, [el('b', {}, fmt(t.liked || 0)), ' likes']),
+      fb != null ? el('span', { class: 'fb' }, [el('b', {}, fb + '%'), ' te siguen']) : el('span', {}, ''),
+      el('span', {}, total ? `faltan ~${fmt(Math.max(0, total - t.handled))}` : ''),
+    ]),
+    el('div', { class: 'camp-actions' }, actions),
+  ]);
+}
+
+async function renderFeed() {
+  const wrap = $('followFeed'); wrap.replaceChildren();
+  let rows = [];
+  try { rows = await db().select('likes', `bot_id=eq.${active.id}&followed_back=is.true&order=followed_back_checked_at.desc&limit=8&select=subject_handle`); } catch {}
+  if (!rows.length) return;
+  wrap.append(el('div', { class: 'feedcard' }, [
+    el('h2', {}, '🔔 Te siguieron tras el like'),
+    ...rows.map((r) => el('div', { class: 'feedrow' }, [av('', 'avatar'),
+      el('a', { href: 'https://bsky.app/profile/' + r.subject_handle, target: '_blank', rel: 'noopener', style: 'font-weight:700;color:var(--brand);text-decoration:none' }, '@' + r.subject_handle)])),
+  ]));
+}
+
+// ---- bottom ----
+function nextRunText() {
+  if (active?.dry_run) return 'simulación';
+  if (!active?.next_due_at) return 'a la espera';
+  const m = Math.round((new Date(active.next_due_at).getTime() - Date.now()) / 60000);
+  return m <= 0 ? 'lista ya' : `~${m} min`;
+}
+function renderBottom() {
+  $('bbStatus').innerHTML = active ? `@${active.handle.replace(/\.bsky\.social$/, '')} · ${active.dry_run ? '<b>simulación</b>' : '<b>en vivo</b>'} · próxima ${nextRunText()}` : '—';
+}
+$('runNowBtn').addEventListener('click', async () => {
+  if (!active) return; const btn = $('runNowBtn'); btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>';
+  try { await db().update('bots', { run_requested_at: new Date().toISOString() }, `id=eq.${active.id}`); toast('🚀 Pedido. El robot lo hará en ≤30 min.'); }
+  catch (e) { toast('Error: ' + e.message); } finally { btn.disabled = false; btn.textContent = '⚡ Ejecutar ahora'; }
+});
+
+// ---- descubrir ----
+let discoverStop = false;
+$('seedSearch').addEventListener('click', async () => {
+  const seed = $('seed').value.trim(); if (!seed) return $('seed').focus();
+  const min = Math.max(0, +$('seedMin').value || 2000);
+  discoverStop = false; $('seedSearch').hidden = true; $('seedStop').hidden = false; const st = $('seedStatus'); st.hidden = false; discoverResults = []; renderResults();
+  try {
+    const r = await findBigFollowers(seed, { minFollowers: min, shouldStop: () => discoverStop, onProgress: (p) => {
+      st.textContent = p.phase === 'recogiendo' ? `Recogiendo… ${p.total}` : `Analizando ${p.processed}/${p.total} · +${fmt(min)}: ${p.found}`; } });
+    discoverResults = r; st.innerHTML = `✅ <b>${r.length}</b> cuentas con +${fmt(min)} followers.`; renderResults();
+  } catch (e) { st.innerHTML = `<span style="color:var(--err)">${e.message}</span>`; } finally { $('seedSearch').hidden = false; $('seedStop').hidden = true; }
+});
+$('seedStop').addEventListener('click', () => { discoverStop = true; $('seedStop').hidden = true; });
+$('directAdd').addEventListener('click', async () => {
+  const t = $('directTarget').value.trim(); if (!t) return $('directTarget').focus();
+  try { const p = await getProfile(t); if (!p) throw new Error('No encontrada'); await addTarget({ handle: p.handle, displayName: p.displayName || p.handle, followersCount: p.followersCount || 0, avatar: p.avatar || '' }); $('directTarget').value = ''; }
+  catch (e) { toast('No se pudo: ' + e.message); }
+});
+function renderResults() {
+  $('seedResults').replaceChildren(...discoverResults.map((r) => {
+    const added = targets.some((t) => t.handle.toLowerCase() === r.handle.toLowerCase());
+    return el('div', { class: 'res' }, [av(r.avatar), el('div', { class: 'res-id' }, [el('div', { class: 'res-name' }, r.displayName), el('div', { class: 'res-sub' }, '@' + r.handle + ' · ' + fmt(r.followersCount) + ' followers')]),
+      el('button', { class: 'btn small res-add' + (added ? ' added' : ''), onclick: (e) => { addTarget(r); e.currentTarget.textContent = '✓'; e.currentTarget.classList.add('added'); } }, added ? '✓' : '+ Añadir')]);
+  }));
+}
+async function addTarget(r) {
+  const handle = r.handle.replace(/^@/, '');
+  if (targets.some((t) => t.handle.toLowerCase() === handle.toLowerCase())) return toast('Ya estaba');
+  try {
+    await db().insert('targets', [{ owner: store.userId(), bot_id: active.id, handle, display_name: r.displayName || handle, avatar: r.avatar || '', followers_count: r.followersCount || 0 }]);
+    toast('✓ @' + handle + ' en cola'); await loadActiveData(); renderMonitor();
+  } catch (e) { toast('Error: ' + e.message); }
+}
+async function removeTarget(t) { if (!confirm('¿Quitar @' + t.handle + '?')) return; try { await db().remove('targets', `id=eq.${t.id}`); await loadActiveData(); renderMonitor(); } catch (e) { toast(e.message); } }
+async function rescan(t) { try { await db().update('targets', { status: 'active', cursor: null, rescan_at: new Date().toISOString() }, `id=eq.${t.id}`); toast('↻ Buscará nuevos'); await loadActiveData(); renderMonitor(); } catch (e) { toast(e.message); } }
+
+// ---- ajustes ----
+function renderSettings() {
+  if (!active) return;
+  $('intervalMinutes').value = active.interval_minutes; $('jitterMinutes').value = active.jitter_minutes;
+  $('likesMin').value = active.likes_per_run_min; $('likesMaxN').value = active.likes_per_run_max; $('likesMax').value = active.likes_per_run_max;
+  $('pauseMin').value = active.pause_min_sec; $('pauseMax').value = active.pause_max_sec;
+  $('requireKeyword').checked = active.require_keyword; keywords = active.keywords || []; renderKw();
+  $('skipIfFollows').checked = active.skip_if_follows; $('skipLowQuality').checked = active.skip_low_quality; $('noOverlap').checked = active.no_overlap;
+  $('skipDeadDays').value = active.skip_dead_days; $('dailyCap').value = active.daily_cap ?? 0;
+  $('hourStart').value = active.active_hour_start ?? 8; $('hourEnd').value = active.active_hour_end ?? 23;
+  $('dryRun').checked = active.dry_run; $('botEnabled').checked = active.enabled;
+  drawZones(); updateLabels();
+}
+function pctOf(v, lo, hi) { return Math.max(0, Math.min(100, ((v - lo) / (hi - lo)) * 100)); }
+function drawZones() {
+  // frecuencia: rojo <30, ámbar 30-60, verde >=60 (más espaciado = más seguro)
+  const ia = pctOf(30, 15, 360), ib = pctOf(60, 15, 360);
+  $('intervalZones').style.background = `linear-gradient(90deg, rgba(226,59,80,.55) 0 ${ia}%, rgba(224,162,26,.5) ${ia}% ${ib}%, rgba(24,169,87,.5) ${ib}% 100%)`;
+  // likes: verde <=50, ámbar 50-90, rojo >90
+  const la = pctOf(50, 5, 150), lb = pctOf(90, 5, 150);
+  $('likesZones').style.background = `linear-gradient(90deg, rgba(24,169,87,.5) 0 ${la}%, rgba(224,162,26,.5) ${la}% ${lb}%, rgba(226,59,80,.55) ${lb}% 100%)`;
+}
+function updateLabels() {
+  const iv = +$('intervalMinutes').value, jit = +$('jitterMinutes').value, lmin = +$('likesMin').value, lmax = +$('likesMaxN').value, pmin = +$('pauseMin').value, pmax = +$('pauseMax').value;
+  $('intervalLabel').textContent = fmtIv(iv); $('jitterLabel').textContent = jit > 0 ? `±${jit} min` : 'exacto';
+  $('likesLabel').textContent = `${lmin}–${lmax}`; $('pauseLabel').textContent = `${pmin}–${pmax}`;
+  const perHour = Math.round(((lmin + lmax) / 2 * 60) / iv);
+  const v = $('verdict'); let cls = 'safe', txt = `Ritmo humano: ~${perHour} likes/h. Vas seguro.`;
+  if (perHour > 90 || pmin < 3) { cls = 'risk'; txt = `~${perHour} likes/h: ALTO, riesgo de que te marquen como bot. Baja el ritmo.`; }
+  else if (perHour > 50 || pmin < 5) { cls = 'warn'; txt = `~${perHour} likes/h: aceptable pero con cuidado.`; }
+  v.className = 'verdict ' + cls; v.replaceChildren(el('span', { class: 'dot' }), txt);
+}
+['intervalMinutes', 'jitterMinutes', 'likesMin', 'likesMaxN', 'pauseMin', 'pauseMax'].forEach((id) => $(id).addEventListener('input', () => {
+  if (id === 'likesMaxN') $('likesMax').value = $('likesMaxN').value; updateLabels();
+}));
+$('likesMax').addEventListener('input', () => { $('likesMaxN').value = $('likesMax').value; if (+$('likesMin').value > +$('likesMax').value) $('likesMin').value = $('likesMax').value; updateLabels(); });
+
+function renderKw() {
+  $('kwList').replaceChildren(...keywords.map((k, i) => el('span', { class: 'kw' }, [k, el('b', { onclick: () => { keywords.splice(i, 1); renderKw(); } }, '✕')])));
+}
+$('kwAdd').addEventListener('click', () => { const v = $('kwInput').value.trim(); if (v && !keywords.includes(v)) { keywords.push(v); $('kwInput').value = ''; renderKw(); } });
+$('kwInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('kwAdd').click(); } });
+
+async function patchBot(patch, msgEl) {
+  try { const [b] = await db().update('bots', patch, `id=eq.${active.id}`); Object.assign(active, b); bots = bots.map((x) => x.id === active.id ? active : x); renderAcctBar(); renderMonitor(); renderBottom();
+    if (msgEl) { msgEl.textContent = '✓ Guardado'; msgEl.hidden = false; setTimeout(() => msgEl.hidden = true, 2200); } else toast('✓ Guardado'); }
+  catch (e) { toast('Error: ' + e.message); }
+}
+$('saveRhythm').addEventListener('click', () => {
+  const lmin = Math.max(1, +$('likesMin').value || 25), lmax = Math.max(lmin, +$('likesMaxN').value || 40);
+  const pmin = Math.max(1, +$('pauseMin').value || 6), pmax = Math.max(pmin, +$('pauseMax').value || 18);
+  $('likesMaxN').value = lmax; $('pauseMax').value = pmax;
+  patchBot({ interval_minutes: +$('intervalMinutes').value, jitter_minutes: Math.max(0, +$('jitterMinutes').value || 0), likes_per_run_min: lmin, likes_per_run_max: lmax, pause_min_sec: pmin, pause_max_sec: pmax }, $('rhythmMsg'));
+});
+$('saveKeywords').addEventListener('click', () => patchBot({ keywords, require_keyword: $('requireKeyword').checked }));
+$('saveQuality').addEventListener('click', () => patchBot({
+  skip_if_follows: $('skipIfFollows').checked, skip_low_quality: $('skipLowQuality').checked, no_overlap: $('noOverlap').checked,
+  skip_dead_days: Math.max(0, +$('skipDeadDays').value || 0), daily_cap: (+$('dailyCap').value || 0) || null,
+  active_hour_start: +$('hourStart').value, active_hour_end: +$('hourEnd').value,
+}));
+$('dryRun').addEventListener('change', () => patchBot({ dry_run: $('dryRun').checked }));
+$('botEnabled').addEventListener('change', () => patchBot({ enabled: $('botEnabled').checked }));
+$('panicBtn').addEventListener('click', async () => { if (!confirm('¿Parar TODOS los robots?')) return; try { await db().update('bots', { enabled: false }, `owner=eq.${store.userId()}`); toast('🛑 Todos parados'); await loadBots(); } catch (e) { toast(e.message); } });
+$('deleteBotBtn').addEventListener('click', async () => { if (!confirm('¿Eliminar @' + active.handle + ' del panel? (No borra la cuenta de Bluesky)')) return; try { await db().remove('bots', `id=eq.${active.id}`); store.setActiveBot(''); await loadBots(); } catch (e) { toast(e.message); } });
+
+function fmtIv(m) { return m < 60 ? `cada ${m} min` : (m % 60 === 0 ? `cada ${m / 60} h` : `cada ${Math.floor(m / 60)}h ${m % 60}m`); }
+
+if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+boot();

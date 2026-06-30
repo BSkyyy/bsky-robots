@@ -1,0 +1,10 @@
+{
+  "name": "bsky-tools",
+  "version": "1.0.0",
+  "description": "Herramientas para Bluesky: dar likes a seguidores de una cuenta y listar seguidores con +2k followers. Web (GitHub Pages) + robot programado (GitHub Actions).",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "auto-like": "node scripts/auto-like.mjs"
+  }
+}

@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0" />
+  <title>Bsky Tools</title>
+  <meta name="theme-color" content="#5b6cff" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Bsky Tools" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="icon.svg" />
+  <link rel="apple-touch-icon" href="icon.svg" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+
+  <header class="topbar">
+    <div class="brand"><span class="logo">❤</span> Bsky&nbsp;Tools</div>
+    <button id="logoutBtn" class="repo-tag" hidden>Salir</button>
+  </header>
+
+  <!-- LOGIN -->
+  <section id="loginView" class="view" hidden>
+    <div class="card hero-card grad">
+      <div class="hero-emoji">🦋</div>
+      <h1>Tu centro de likes</h1>
+      <p class="muted soft">Entra para controlar tus robots, ver la conversión y mandar.</p>
+      <form id="loginForm" class="form">
+        <label>Email<input id="email" type="email" autocomplete="username" placeholder="tu@email.com" required /></label>
+        <label>Contraseña<input id="password" type="password" autocomplete="current-password" required /></label>
+        <button type="submit" class="btn glass block" id="loginBtn">Entrar</button>
+        <div id="loginError" class="error soft" hidden></div>
+      </form>
+    </div>
+  </section>
+
+  <!-- APP -->
+  <main id="appView" class="view" hidden>
+
+    <!-- SELECTOR DE CUENTA (arriba del todo) -->
+    <div id="acctBar" class="acctbar"></div>
+
+    <nav class="segmented">
+      <button class="seg active" data-view="monitor">📊 Monitor</button>
+      <button class="seg" data-view="discover">🔍 Descubrir</button>
+      <button class="seg" data-view="settings">⚙️ Ajustes</button>
+    </nav>
+
+    <!-- MONITOR -->
+    <section class="screen" data-screen="monitor">
+      <div id="dryBanner" class="drybanner" hidden></div>
+      <div id="hero" class="hero grad"></div>
+      <div id="targetList" class="campaigns"></div>
+      <div id="emptyMonitor" class="empty" hidden>
+        <div class="empty-emoji">🎯</div>
+        <p>Sin objetivos en esta cuenta.<br />Ve a <strong>Descubrir</strong> para añadir.</p>
+      </div>
+      <div id="followFeed"></div>
+    </section>
+
+    <!-- DESCUBRIR -->
+    <section class="screen" data-screen="discover" hidden>
+      <div class="card">
+        <h2>Encontrar objetivos</h2>
+        <p class="muted">Mete una cuenta → te muestro sus seguidores con +2k followers. Tócalos para encolarlos en esta cuenta.</p>
+        <div class="form">
+          <label>Cuenta semilla<input id="seed" type="text" placeholder="alguien.bsky.social" autocapitalize="off" autocorrect="off" /></label>
+          <div class="row">
+            <label class="small">Umbral followers<input id="seedMin" type="number" value="2000" min="0" step="100" /></label>
+            <button id="seedSearch" class="btn primary">Buscar</button>
+            <button id="seedStop" class="btn" hidden>Parar</button>
+          </div>
+          <div id="seedStatus" class="stats" hidden></div>
+        </div>
+      </div>
+      <div class="card">
+        <h2>O añade un objetivo directo</h2>
+        <div class="row"><input id="directTarget" type="text" placeholder="cuenta.bsky.social" autocapitalize="off" autocorrect="off" /><button id="directAdd" class="btn">Añadir</button></div>
+      </div>
+      <div id="seedResults" class="results"></div>
+    </section>
+
+    <!-- AJUSTES -->
+    <section class="screen" data-screen="settings" hidden>
+      <div class="card">
+        <h2>Ritmo del robot</h2>
+        <p class="muted">Zona <span class="safe-chip">verde = seguro</span>. Si te pasas, te aviso.</p>
+
+        <div id="verdict" class="verdict"></div>
+
+        <div class="setting">
+          <div class="setting-head">Frecuencia: <b id="intervalLabel">cada 1 h</b> <span id="jitterLabel" class="muted">±15 min</span></div>
+          <div class="zoneslider"><div class="zonebg" id="intervalZones"></div>
+            <input id="intervalMinutes" type="range" min="15" max="360" step="5" value="60" /></div>
+          <label class="small mt">Variación ± (min)<input id="jitterMinutes" type="number" min="0" max="60" value="15" /></label>
+        </div>
+
+        <div class="setting">
+          <div class="setting-head">Likes por vez: <b id="likesLabel">25–40</b> <span class="muted">(aleatorio)</span></div>
+          <div class="zoneslider"><div class="zonebg" id="likesZones"></div>
+            <input id="likesMax" type="range" min="5" max="150" step="5" value="40" /></div>
+          <div class="row two mt">
+            <label class="small">Mín<input id="likesMin" type="number" min="1" max="150" value="25" /></label>
+            <label class="small">Máx<input id="likesMaxN" type="number" min="1" max="150" value="40" /></label>
+          </div>
+        </div>
+
+        <div class="setting">
+          <div class="setting-head">Pausa entre likes: <b id="pauseLabel">6–18</b> s</div>
+          <div class="row two">
+            <label class="small">Mín (s)<input id="pauseMin" type="number" min="1" max="60" value="6" /></label>
+            <label class="small">Máx (s)<input id="pauseMax" type="number" min="1" max="120" value="18" /></label>
+          </div>
+        </div>
+        <button id="saveRhythm" class="btn primary block">Guardar ritmo</button>
+        <div id="rhythmMsg" class="savemsg" hidden></div>
+      </div>
+
+      <div class="card">
+        <h2>🎯 Relevancia</h2>
+        <p class="muted">Si activas esto, solo dará like a quien tenga <strong>alguna</strong> de estas palabras en su bio. Mete las que quieras.</p>
+        <label class="switch"><input type="checkbox" id="requireKeyword" /><span>Solo gente de mi nicho</span></label>
+        <div class="row mt"><input id="kwInput" type="text" placeholder="ej: fotografía, diseño, running…" /><button id="kwAdd" class="btn">+</button></div>
+        <div id="kwList" class="kwlist"></div>
+        <button id="saveKeywords" class="btn primary block mt">Guardar palabras</button>
+      </div>
+
+      <div class="card">
+        <h2>🧹 Calidad y seguridad</h2>
+        <label class="switch"><input type="checkbox" id="skipIfFollows" checked /><span>Saltar a quien ya me sigue</span></label>
+        <label class="switch"><input type="checkbox" id="skipLowQuality" checked /><span>Saltar bots / cuentas vacías</span></label>
+        <label class="switch"><input type="checkbox" id="noOverlap" checked /><span>No likear a quien ya likeó mi otra cuenta</span></label>
+        <div class="row two mt">
+          <label class="small">Saltar inactivos hace + de (días, 0=off)<input id="skipDeadDays" type="number" min="0" max="365" value="0" /></label>
+          <label class="small">Tope al día (0=sin tope)<input id="dailyCap" type="number" min="0" max="2000" value="250" /></label>
+        </div>
+        <div class="row two mt">
+          <label class="small">Solo de (hora)<input id="hourStart" type="number" min="0" max="23" value="8" /></label>
+          <label class="small">a (hora)<input id="hourEnd" type="number" min="0" max="24" value="23" /></label>
+        </div>
+        <button id="saveQuality" class="btn primary block mt">Guardar</button>
+      </div>
+
+      <div class="card">
+        <h2>🧪 Estado del robot</h2>
+        <label class="switch big"><input type="checkbox" id="dryRun" /><span>Modo simulación (no da likes de verdad)</span></label>
+        <p class="muted tiny">Déjalo en simulación hasta que estés conforme con los objetivos y el ritmo. Luego apágalo para ir en vivo.</p>
+        <label class="switch big"><input type="checkbox" id="botEnabled" checked /><span>Robot activo</span></label>
+      </div>
+
+      <div class="card danger">
+        <button id="panicBtn" class="btn block panic">🛑 PARAR TODO (todos los robots)</button>
+        <button id="deleteBotBtn" class="btn block ghost">Eliminar esta cuenta del panel</button>
+      </div>
+    </section>
+  </main>
+
+  <div id="bottomBar" class="bottombar" hidden>
+    <div class="bb-status" id="bbStatus">—</div>
+    <button id="runNowBtn" class="btn primary run">⚡ Ejecutar ahora</button>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
