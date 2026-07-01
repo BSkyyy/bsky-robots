@@ -1,0 +1,35 @@
+name: Robots auto-like
+
+on:
+  # El cron despierta a menudo; cada robot decide si le toca (next_due_at con
+  # jitter) y recoge el "Ejecutar ahora" (run_requested_at) que pone el panel.
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Forzar (ignora la cadencia)'
+        required: false
+        default: 'true'
+
+concurrency:
+  group: auto-like
+  cancel-in-progress: false
+
+jobs:
+  like:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Procesar robots
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          SUPABASE_OWNER_ID: ${{ secrets.SUPABASE_OWNER_ID }}
+          BSKY_ACCOUNTS: ${{ secrets.BSKY_ACCOUNTS }}
+          BSKY_SERVICE: ${{ vars.BSKY_SERVICE || 'https://bsky.social' }}
+          FORCE: ${{ github.event.inputs.force || 'false' }}
+        run: node scripts/auto-like.mjs
