@@ -13,7 +13,7 @@
 //   BSKY_SERVICE   = (opcional) https://bsky.social
 
 import {
-  createSession, refreshSession, getFollowersPage, getProfilesAuth,
+  createSession, refreshSession, getFollowersPage, getProfilesAuth, getProfile,
   getRecentOwnPostAuth, likePost, iterateFollowers, DEFAULT_SERVICE,
 } from '../lib/bsky.js';
 import { matchesAnyKeyword, warmupBudget, pickBudget, inActiveWindow, nextDueMs } from '../lib/strategy.js';
@@ -72,7 +72,7 @@ async function processBot(bot) {
   let budget = pickBudget(wb.min, wb.max);
 
   // memoria: dids ya procesados por este robot (+ overlap entre robots)
-  const mine = await db.select('likes', `bot_id=eq.${bot.id}&select=subject_did,created_at`);
+  const mine = await db.selectAll('likes', `bot_id=eq.${bot.id}&select=subject_did,created_at`);
   const likedSet = new Set(mine.map((r) => r.subject_did));
   const today = new Date().toISOString().slice(0, 10);
   const likesToday = mine.filter((r) => (r.created_at || '').slice(0, 10) === today).length;
@@ -80,7 +80,7 @@ async function processBot(bot) {
 
   const overlap = new Set();
   if (bot.no_overlap) {
-    const all = await db.select('likes', `owner=eq.${bot.owner}&bot_id=neq.${bot.id}&select=subject_did`);
+    const all = await db.selectAll('likes', `owner=eq.${bot.owner}&bot_id=neq.${bot.id}&select=subject_did`);
     all.forEach((r) => overlap.add(r.subject_did));
   }
 
@@ -184,22 +184,28 @@ async function processBot(bot) {
   async function markDone(tt) { if (bot.dry_run) return; await db.update('targets', { status: 'done', cursor: null }, `id=eq.${tt.id}`).catch(() => {}); }
 }
 
-// Foto diaria + comprobación de follow-back (cada ~12h)
+// Foto diaria + comprobación de follow-back (el barrido caro solo cada ~12h)
 async function snapshotAndFollowback(bot, session) {
-  // seguidores actuales del robot (para "seguidores ganados")
-  let followers = [];
-  try { for await (const f of iterateFollowers(bot.handle)) followers.push(f.did); } catch { /* ignora */ }
-  const followersCount = followers.length || bot.followers_count || null;
+  const dueFb = !bot.last_followback_at || (Date.now() - new Date(bot.last_followback_at).getTime()) > 12 * 3600 * 1000;
+
+  let followersCount = bot.followers_count || null;
+  let followerSet = null;
+  if (dueFb) {
+    // toca comprobar conversión: paginamos TODOS los seguidores (una vez) para cruzarlos
+    const dids = [];
+    try { for await (const f of iterateFollowers(bot.handle)) dids.push(f.did); } catch { /* ignora */ }
+    if (dids.length) { followerSet = new Set(dids); followersCount = dids.length; }
+  } else {
+    // solo el número (barato, una llamada)
+    try { const p = await getProfile(bot.handle); if (p) followersCount = p.followersCount; } catch { /* ignora */ }
+  }
   await db.update('bots', { followers_count: followersCount, followers_count_at: new Date().toISOString() }, `id=eq.${bot.id}`).catch(() => {});
 
-  const dueFb = !bot.last_followback_at || (Date.now() - new Date(bot.last_followback_at).getTime()) > 12 * 3600 * 1000;
   let followBacks = 0;
-  if (dueFb && followers.length) {
-    const fset = new Set(followers);
-    const likes = await db.select('likes', `bot_id=eq.${bot.id}&select=id,subject_did`);
-    const back = likes.filter((l) => fset.has(l.subject_did)).map((l) => l.id);
+  if (dueFb && followerSet) {
+    const likes = await db.selectAll('likes', `bot_id=eq.${bot.id}&select=id,subject_did`);
+    const back = likes.filter((l) => followerSet.has(l.subject_did)).map((l) => l.id);
     followBacks = back.length;
-    // marca todos como comprobados ahora; los que siguen, followed_back=true
     await db.update('likes', { followed_back: false, followed_back_checked_at: new Date().toISOString() }, `bot_id=eq.${bot.id}`).catch(() => {});
     for (const ids of chunk(back, 50)) {
       await db.update('likes', { followed_back: true }, `bot_id=eq.${bot.id}&id=in.(${ids.join(',')})`).catch(() => {});
