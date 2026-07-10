@@ -1,6 +1,7 @@
 import { SUPABASE_URL, SUPABASE_ANON } from './supabase-config.js';
 import { supa, signInPassword, refreshToken } from './lib/supa.js';
 import { findBigFollowers, getProfile } from './lib/bsky.js';
+import { barChart, lineChart } from './charts.js';
 import * as store from './store.js';
 
 const $ = (id) => document.getElementById(id);
@@ -19,7 +20,29 @@ const av = (url, cls = 'avatar') => url ? el('img', { class: cls, src: url, load
 let toastT; const toast = (m) => { const t = $('toast'); t.textContent = m; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, 2800); };
 
 let bots = [], active = null, targets = [], summary = null, discoverResults = [], keywords = [];
+let rangeDays = 30, fbItems = [], fbOffset = 0, fbDone = false;
 const db = () => supa(SUPABASE_URL, SUPABASE_ANON, store.token());
+
+// "Hoy" en la zona horaria DEL ROBOT (tz_offset_min), no en UTC del navegador
+// ni del servidor: si no, "likes hoy" puede no coincidir con lo que ves.
+function localDayStr(tzOffsetMin, when = Date.now()) {
+  const shifted = new Date(when + (tzOffsetMin || 0) * 60000);
+  return `${shifted.getUTCFullYear()}-${String(shifted.getUTCMonth() + 1).padStart(2, '0')}-${String(shifted.getUTCDate()).padStart(2, '0')}`;
+}
+function lastNDays(n, tzOffsetMin) {
+  const days = [];
+  for (let i = n - 1; i >= 0; i--) days.push(localDayStr(tzOffsetMin, Date.now() - i * 86400000));
+  return days;
+}
+function fillZero(rows, days, key) {
+  const map = new Map(rows.map((r) => [r.day, r[key]]));
+  return days.map((day) => ({ day, value: map.has(day) ? Number(map.get(day)) || 0 : 0 }));
+}
+function fillCarry(rows, days, key) {
+  const map = new Map(rows.map((r) => [r.day, r[key]]));
+  let last = null;
+  return days.map((day) => { if (map.has(day) && map.get(day) != null) last = Number(map.get(day)); return { day, value: last }; });
+}
 
 // ---- auth ----
 async function ensureAuth() {
@@ -55,6 +78,7 @@ async function loadBots() {
   renderAll();
 }
 
+let dailyRows = [];
 async function loadActiveData() {
   try {
     targets = await db().select('targets', `bot_id=eq.${active.id}&order=priority.asc&select=*`);
@@ -63,7 +87,14 @@ async function loadActiveData() {
     targets.forEach((t) => { t._conv = cmap.get(t.id); });
     const sum = await db().select('bot_summary', `bot_id=eq.${active.id}&select=*`).catch(() => []);
     summary = sum[0] || {};
+    const since = localDayStr(active.tz_offset_min, Date.now() - 90 * 86400000);
+    dailyRows = await db().select('bot_daily', `bot_id=eq.${active.id}&day=gte.${since}&order=day.asc&select=day,followers_count,likes_given,follow_backs`).catch(() => []);
+    fbItems = []; fbOffset = 0; fbDone = false;
   } catch (e) { toast('Error datos: ' + e.message); }
+}
+function likesHoy() {
+  const today = localDayStr(active?.tz_offset_min);
+  return dailyRows.find((r) => r.day === today)?.likes_given || 0;
 }
 
 // ---- selector de cuenta (arriba) ----
@@ -96,12 +127,18 @@ function renderEmptyNoBots() {
 }
 
 // ---- navegación ----
-document.querySelectorAll('.seg').forEach((seg) => seg.addEventListener('click', () => {
-  document.querySelectorAll('.seg').forEach((s) => s.classList.toggle('active', s === seg));
-  document.querySelectorAll('.screen').forEach((s) => s.hidden = s.dataset.screen !== seg.dataset.view);
-}));
+function goToView(view) {
+  document.querySelectorAll('.seg').forEach((s) => s.classList.toggle('active', s.dataset.view === view));
+  document.querySelectorAll('.screen').forEach((s) => s.hidden = s.dataset.screen !== view);
+  if (view === 'analytics') renderAnalytics();
+}
+document.querySelectorAll('.seg').forEach((seg) => seg.addEventListener('click', () => goToView(seg.dataset.view)));
 
-function renderAll() { renderMonitor(); renderSettings(); renderBottom(); }
+function renderAll() {
+  renderMonitor(); renderSettings(); renderBottom();
+  const analyticsScreen = document.querySelector('.screen[data-screen="analytics"]');
+  if (analyticsScreen && !analyticsScreen.hidden) renderAnalytics();
+}
 
 // ---- monitor ----
 function renderMonitor() {
@@ -111,7 +148,7 @@ function renderMonitor() {
   const next = nextRunText();
   $('hero').replaceChildren(
     el('div', { class: 'big' }, [fmt(summary?.likes_totales || 0), ' ', el('small', {}, 'likes · @' + active.handle.replace(/\.bsky\.social$/, ''))]),
-    el('div', { class: 'sub' }, summary?.follow_back_pct != null ? `${summary.follow_back_pct}% te siguen ya · hoy ${fmt(summary?.likes_hoy || 0)} likes` : 'Aún sin datos de conversión.'),
+    el('div', { class: 'sub' }, summary?.follow_back_pct != null ? `${summary.follow_back_pct}% te siguen ya · hoy ${fmt(likesHoy())} likes` : 'Aún sin datos de conversión.'),
     el('div', { class: 'pills' }, [
       el('span', { class: 'pill' }, `🎯 ${targets.length} objetivos`),
       el('span', { class: 'pill' }, `⚡ ${active.likes_per_run_min}–${active.likes_per_run_max} ${fmtIv(active.interval_minutes)}`),
@@ -149,13 +186,74 @@ function targetCard(t) {
 async function renderFeed() {
   const wrap = $('followFeed'); wrap.replaceChildren();
   let rows = [];
-  try { rows = await db().select('likes', `bot_id=eq.${active.id}&followed_back=is.true&order=followed_back_checked_at.desc&limit=8&select=subject_handle`); } catch {}
+  try { rows = await db().select('likes', `bot_id=eq.${active.id}&followed_back=is.true&order=followed_back_checked_at.desc&limit=5&select=subject_handle`); } catch {}
   if (!rows.length) return;
   wrap.append(el('div', { class: 'feedcard' }, [
     el('h2', {}, '🔔 Te siguieron tras el like'),
     ...rows.map((r) => el('div', { class: 'feedrow' }, [av('', 'avatar'),
       el('a', { href: 'https://bsky.app/profile/' + r.subject_handle, target: '_blank', rel: 'noopener', style: 'font-weight:700;color:var(--brand);text-decoration:none' }, '@' + r.subject_handle)])),
+    el('span', { class: 'feedmore', onclick: () => goToView('analytics') }, 'Ver todos en Analítica →'),
   ]));
+}
+
+// ---- analítica ----
+$('rangeBar').addEventListener('click', (e) => {
+  const btn = e.target.closest('.rangebtn'); if (!btn) return;
+  rangeDays = +btn.dataset.days;
+  document.querySelectorAll('.rangebtn').forEach((b) => b.classList.toggle('active', b === btn));
+  renderCharts();
+});
+
+function renderCharts() {
+  const days = lastNDays(rangeDays, active?.tz_offset_min);
+  const likesPts = fillZero(dailyRows, days, 'likes_given');
+  const followersPts = fillCarry(dailyRows, days, 'followers_count');
+  const fbPts = fillCarry(dailyRows, days, 'follow_backs');
+  $('likesChartTotal').textContent = fmt(likesPts.reduce((s, p) => s + p.value, 0)) + ' likes';
+  barChart($('likesChart'), likesPts);
+  const lastFollowers = [...followersPts].reverse().find((p) => p.value != null)?.value;
+  $('followersChartTotal').innerHTML = lastFollowers != null ? `${fmt(lastFollowers)} <small>seguidores ahora</small>` : '—';
+  lineChart($('followersChart'), followersPts);
+  const lastFb = [...fbPts].reverse().find((p) => p.value != null)?.value;
+  $('fbChartTotal').innerHTML = lastFb != null ? `${fmt(lastFb)} <small>en total</small>` : '—';
+  lineChart($('fbChart'), fbPts);
+}
+
+async function loadFbPage() {
+  if (fbDone) return;
+  let rows = [];
+  try {
+    rows = await db().select('likes', `bot_id=eq.${active.id}&followed_back=is.true&order=followed_back_checked_at.desc&limit=50&offset=${fbOffset}&select=subject_handle,followed_back_checked_at`);
+  } catch (e) { toast('Error: ' + e.message); return; }
+  fbItems.push(...rows); fbOffset += rows.length;
+  if (rows.length < 50) fbDone = true;
+  renderFbList();
+}
+function renderFbList() {
+  $('fbEmpty').hidden = fbItems.length > 0;
+  $('fbLoadMore').hidden = fbDone;
+  $('fbList').replaceChildren(...fbItems.map((r) => el('div', { class: 'fbrow' }, [
+    av('', 'avatar'),
+    el('a', { href: 'https://bsky.app/profile/' + r.subject_handle, target: '_blank', rel: 'noopener' }, '@' + r.subject_handle),
+    el('span', { class: 'when' }, r.followed_back_checked_at ? new Date(r.followed_back_checked_at).toLocaleDateString('es-ES') : ''),
+  ])));
+}
+$('fbLoadMore').addEventListener('click', loadFbPage);
+
+async function renderRunsLog() {
+  let rows = [];
+  try { rows = await db().select('runs', `bot_id=eq.${active.id}&order=started_at.desc&limit=10&select=started_at,trigger,liked,already,skipped_rule,no_post,scanned,budget`); } catch {}
+  if (!rows.length) { $('runsList').innerHTML = '<p class="muted tiny">Aún no hay ejecuciones registradas.</p>'; return; }
+  $('runsList').replaceChildren(...rows.map((r) => el('div', { class: 'runrow' }, [
+    el('div', { class: 'when' }, new Date(r.started_at).toLocaleString('es-ES', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) + ' · ' + (r.trigger === 'manual' ? 'manual' : 'programado')),
+    el('div', { class: 'figs' }, [el('b', {}, `❤️ ${r.liked}`), ` · ⏭️ ${r.already} ya · `, el('span', { class: r.skipped_rule > 0 ? 'warn-fig' : '' }, `🚫 ${r.skipped_rule} filtrados`), ` · ${r.no_post} sin posts · ${r.scanned}/${r.budget ?? '?'} revisados`]),
+  ])));
+}
+
+async function renderAnalytics() {
+  renderCharts();
+  if (!fbItems.length && !fbDone) await loadFbPage(); else renderFbList();
+  await renderRunsLog();
 }
 
 // ---- bottom ----
@@ -193,11 +291,18 @@ $('directAdd').addEventListener('click', async () => {
   catch (e) { toast('No se pudo: ' + e.message); }
 });
 function renderResults() {
-  $('seedResults').replaceChildren(...discoverResults.map((r) => {
+  $('seedResults').replaceChildren(...discoverResults.filter((r) => !r._excluded).map((r) => {
     const added = targets.some((t) => t.handle.toLowerCase() === r.handle.toLowerCase());
     return el('div', { class: 'res' }, [av(r.avatar), el('div', { class: 'res-id' }, [el('div', { class: 'res-name' }, r.displayName), el('div', { class: 'res-sub' }, '@' + r.handle + ' · ' + fmt(r.followersCount) + ' followers')]),
+      el('button', { class: 'res-exclude', title: 'Excluir: nunca dar like a esta cuenta', onclick: () => excludeAccount(r) }, '🚫'),
       el('button', { class: 'btn small res-add' + (added ? ' added' : ''), onclick: (e) => { addTarget(r); e.currentTarget.textContent = '✓'; e.currentTarget.classList.add('added'); } }, added ? '✓' : '+ Añadir')]);
   }));
+}
+async function excludeAccount(r) {
+  try {
+    await db().insert('exclusions', [{ owner: store.userId(), bot_id: active.id, handle: r.handle, reason: 'excluido desde Descubrir' }]);
+    r._excluded = true; renderResults(); toast('🚫 @' + r.handle + ' excluida (no recibirá likes de esta cuenta)');
+  } catch (e) { toast('Error: ' + e.message); }
 }
 async function addTarget(r) {
   const handle = r.handle.replace(/^@/, '');

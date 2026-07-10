@@ -31,6 +31,18 @@ const fail = (m) => { console.error('❌ ' + m); process.exit(1); };
 const chunk = (a, n) => Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, i * n + n));
 const q = (v) => encodeURIComponent(v);
 
+// Límites del "día" del robot en SU zona horaria (tz_offset_min), no en UTC del
+// servidor. Sin esto, "likes hoy" podía no coincidir con lo que ve el usuario.
+function localDayBounds(tzOffsetMin) {
+  const offsetMs = (tzOffsetMin || 0) * 60000;
+  const shifted = new Date(Date.now() + offsetMs);
+  const y = shifted.getUTCFullYear(), m = shifted.getUTCMonth(), d = shifted.getUTCDate();
+  const startUTC = new Date(Date.UTC(y, m, d) - offsetMs);
+  const endUTC = new Date(startUTC.getTime() + 86400000);
+  const day = `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  return { day, startISO: startUTC.toISOString(), endISO: endUTC.toISOString() };
+}
+
 if (!SUPABASE_URL || !SUPABASE_SERVICE_KEY) fail('Faltan SUPABASE_URL / SUPABASE_SERVICE_KEY.');
 if (!SUPABASE_OWNER_ID) fail('Falta SUPABASE_OWNER_ID.');
 
@@ -175,7 +187,7 @@ async function processBot(bot) {
 
   log(`📊 @${bot.handle}: ❤️ ${run.liked} · ⏭️ ${run.already} ya · 🚫 ${run.skipped_rule} filtrados · ${run.no_post} sin posts · ${run.scanned} revisados`);
 
-  await snapshotAndFollowback(bot, session).catch((e) => log('  follow-back/daily:', e.message));
+  await snapshotAndFollowback(bot).catch((e) => log('  follow-back/daily:', e.message));
 
   function randPause(b) {
     const lo = Math.max(1, b.pause_min_sec), hi = Math.max(lo, b.pause_max_sec);
@@ -184,25 +196,35 @@ async function processBot(bot) {
   async function markDone(tt) { if (bot.dry_run) return; await db.update('targets', { status: 'done', cursor: null }, `id=eq.${tt.id}`).catch(() => {}); }
 }
 
-// Foto diaria + comprobación de follow-back (el barrido caro solo cada ~12h)
-async function snapshotAndFollowback(bot, session) {
+// Foto diaria + comprobación de follow-back (el barrido caro solo cada ~12h).
+// "follow_back" en `likes` = a esta persona le dimos like Y ahora nos sigue.
+// Como skip_if_follows salta a quien YA te seguía antes de darle like, si
+// aparece aquí es porque empezó a seguirte DESPUÉS del like (no es casualidad
+// de que también siga a la cuenta objetivo: eso no se mira para nada).
+async function snapshotAndFollowback(bot) {
   const dueFb = !bot.last_followback_at || (Date.now() - new Date(bot.last_followback_at).getTime()) > 12 * 3600 * 1000;
 
-  let followersCount = bot.followers_count || null;
+  let followersCount = bot.followers_count ?? null;
   let followerSet = null;
   if (dueFb) {
-    // toca comprobar conversión: paginamos TODOS los seguidores (una vez) para cruzarlos
+    // toca comprobar conversión: paginamos TODOS los seguidores (una vez) para cruzarlos.
+    // Si la paginación se corta a medias (red), NO la usamos: mejor esperar al
+    // próximo ciclo que resetear follow-backs reales a "false" por datos incompletos.
     const dids = [];
-    try { for await (const f of iterateFollowers(bot.handle)) dids.push(f.did); } catch { /* ignora */ }
-    if (dids.length) { followerSet = new Set(dids); followersCount = dids.length; }
+    let complete = false;
+    try { for await (const f of iterateFollowers(bot.handle)) dids.push(f.did); complete = true; }
+    catch (e) { log(`  seguidores incompletos (${e.message}), no toco follow-back este ciclo`); }
+    if (complete) { followerSet = new Set(dids); followersCount = dids.length; }
   } else {
     // solo el número (barato, una llamada)
     try { const p = await getProfile(bot.handle); if (p) followersCount = p.followersCount; } catch { /* ignora */ }
   }
-  await db.update('bots', { followers_count: followersCount, followers_count_at: new Date().toISOString() }, `id=eq.${bot.id}`).catch(() => {});
+  if (followersCount != null) {
+    await db.update('bots', { followers_count: followersCount, followers_count_at: new Date().toISOString() }, `id=eq.${bot.id}`).catch(() => {});
+  }
 
-  let followBacks = 0;
-  if (dueFb && followerSet) {
+  let followBacks = null; // null = no se ha comprobado en este ciclo, no tocar bot_daily.follow_backs
+  if (followerSet) {
     const likes = await db.selectAll('likes', `bot_id=eq.${bot.id}&select=id,subject_did`);
     const back = likes.filter((l) => followerSet.has(l.subject_did)).map((l) => l.id);
     followBacks = back.length;
@@ -213,9 +235,15 @@ async function snapshotAndFollowback(bot, session) {
     await db.update('bots', { last_followback_at: new Date().toISOString() }, `id=eq.${bot.id}`).catch(() => {});
   }
 
-  const today = new Date().toISOString().slice(0, 10);
-  await db.insert('bot_daily', [{ owner: bot.owner, bot_id: bot.id, day: today, followers_count: followersCount, follow_backs: followBacks }],
-    { upsert: true, onConflict: 'bot_id,day' }).catch(() => {});
+  // bot_daily.likes_given = recuento REAL de likes en el día local del robot
+  // (se recalcula siempre desde `likes`, nunca se acumula a ciegas: así una
+  // segunda ejecución el mismo día no puede duplicar ni desincronizarse).
+  const { day, startISO, endISO } = localDayBounds(bot.tz_offset_min);
+  const todays = await db.select('likes', `bot_id=eq.${bot.id}&created_at=gte.${startISO}&created_at=lt.${endISO}&select=id`).catch(() => []);
+  const patch = { owner: bot.owner, bot_id: bot.id, day, likes_given: todays.length };
+  if (followersCount != null) patch.followers_count = followersCount;
+  if (followBacks != null) patch.follow_backs = followBacks;
+  await db.insert('bot_daily', [patch], { upsert: true, onConflict: 'bot_id,day' }).catch(() => {});
 }
 
 (async () => {

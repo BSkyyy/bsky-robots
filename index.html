@@ -44,6 +44,7 @@
     <nav class="segmented">
       <button class="seg active" data-view="monitor">📊 Monitor</button>
       <button class="seg" data-view="discover">🔍 Descubrir</button>
+      <button class="seg" data-view="analytics">📈 Analítica</button>
       <button class="seg" data-view="settings">⚙️ Ajustes</button>
     </nav>
 
@@ -79,6 +80,52 @@
         <div class="row"><input id="directTarget" type="text" placeholder="cuenta.bsky.social" autocapitalize="off" autocorrect="off" /><button id="directAdd" class="btn">Añadir</button></div>
       </div>
       <div id="seedResults" class="results"></div>
+    </section>
+
+    <!-- ANALÍTICA -->
+    <section class="screen" data-screen="analytics" hidden>
+      <div class="rangebar" id="rangeBar">
+        <button class="rangebtn" data-days="7">7 días</button>
+        <button class="rangebtn active" data-days="30">30 días</button>
+        <button class="rangebtn" data-days="90">90 días</button>
+      </div>
+
+      <div class="card chart-card">
+        <h2>❤️ Likes por día</h2>
+        <div class="chart-total" id="likesChartTotal"></div>
+        <div id="likesChart" class="chart-box"></div>
+      </div>
+      <div class="card chart-card">
+        <h2>👥 Seguidores</h2>
+        <div class="chart-total" id="followersChartTotal"></div>
+        <div id="followersChart" class="chart-box"></div>
+      </div>
+      <div class="card chart-card">
+        <h2>🔔 Follow-backs acumulados</h2>
+        <div class="chart-total" id="fbChartTotal"></div>
+        <div id="fbChart" class="chart-box"></div>
+      </div>
+
+      <div class="card infobox">
+        <h2>ℹ️ ¿Qué es un "follow-back"?</h2>
+        <p class="muted">Es alguien a quien le diste like que <b>ahora te sigue a ti</b>. Como por defecto el
+          robot salta a quien ya te seguía antes de darle like ("Saltar a quien ya me sigue" en Ajustes), si
+          aparece aquí es porque empezó a seguirte <b>después</b> del like — no es que ya siguiera también a la
+          cuenta objetivo (eso no se mira para nada). Se revisa cada ~12h comparando con tus seguidores reales,
+          así que puede tardar unas horas en reflejarse.</p>
+      </div>
+
+      <div class="card">
+        <h2>🔔 Te siguieron tras el like</h2>
+        <div id="fbList" class="fblist"></div>
+        <button id="fbLoadMore" class="btn small block mt" hidden>Cargar más</button>
+        <div id="fbEmpty" class="muted tiny" hidden>Aún nadie te ha seguido de vuelta.</div>
+      </div>
+
+      <div class="card">
+        <h2>🕐 Actividad reciente</h2>
+        <div id="runsList" class="runslist"></div>
+      </div>
     </section>
 
     <!-- AJUSTES -->
