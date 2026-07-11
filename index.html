@@ -27,8 +27,8 @@
       <h1>Tu centro de likes</h1>
       <p class="muted soft">Entra para controlar tus robots, ver la conversión y mandar.</p>
       <form id="loginForm" class="form">
-        <label>Email<input id="email" type="email" autocomplete="username" placeholder="tu@email.com" required /></label>
-        <label>Contraseña<input id="password" type="password" autocomplete="current-password" required /></label>
+        <input id="email" type="hidden" value="n@nil.sx" autocomplete="username" />
+        <label>Contraseña<input id="password" type="password" autocomplete="current-password" required autofocus /></label>
         <button type="submit" class="btn glass block" id="loginBtn">Entrar</button>
         <div id="loginError" class="error soft" hidden></div>
       </form>
