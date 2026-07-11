@@ -1,0 +1,11 @@
+node_modules
+.git
+.github
+.claude
+scripts
+supabase
+package.json
+IDEAS.md
+PLAN.md
+README.md
+test-strategy.mjs
