@@ -19,6 +19,11 @@ concurrency:
 jobs:
   like:
     runs-on: ubuntu-latest
+    # Red de seguridad: sin esto, un bucle atascado (p.ej. reintentos sin límite
+    # ante un error persistente de la API) puede correr hasta las 6h (máximo de
+    # GitHub) y agotar la cuota mensual de minutos en un solo run. El cron es
+    # cada 15 min, así que 10 min de margen es de sobra para un ciclo normal.
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

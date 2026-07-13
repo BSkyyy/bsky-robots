@@ -115,12 +115,22 @@ async function processBot(bot) {
   for (const t of targets) {
     if (budget <= 0 || scanBudget <= 0) break;
     let cursor = t.cursor || undefined;
+    let pageErrors = 0;
 
     outer:
     while (budget > 0 && scanBudget > 0) {
       let page;
-      try { page = await getFollowersPage(t.handle, cursor); }
-      catch (e) { log(`  red: ${e.message}`); await sleep(4000); continue; }
+      try { page = await getFollowersPage(t.handle, cursor); pageErrors = 0; }
+      catch (e) {
+        pageErrors++;
+        log(`  red (@${t.handle}, intento ${pageErrors}/5): ${e.message}`);
+        // Tope de reintentos: sin esto, un error persistente (objetivo suspendido,
+        // API caída) reintentaba cada 4s SIN LÍMITE hasta el timeout del job (6h),
+        // agotando la cuota mensual de Actions en un solo run (incidente 2026-07-12).
+        if (pageErrors >= 5) { log(`  @${t.handle}: demasiados errores seguidos, lo salto por hoy.`); break; }
+        await sleep(4000 * pageErrors);
+        continue;
+      }
       if (!page.followers.length && !page.cursor) { await markDone(t); break; }
 
       // candidatos nuevos de esta página (saltando ya-procesados/excluidos/solape)
