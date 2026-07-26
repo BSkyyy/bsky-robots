@@ -196,6 +196,24 @@
         <label class="switch big"><input type="checkbox" id="botEnabled" checked /><span>Robot activo</span></label>
       </div>
 
+      <div class="card emergency">
+        <h2>🆘 Modo local (emergencia)</h2>
+        <p class="muted">Corre el robot aquí mismo, en este navegador, sin pasar por GitHub Actions. Solo
+          para cuando se agote la cuota mensual o falle el robot automático — mientras dure, sigue el mismo
+          ritmo y las mismas reglas de seguridad de arriba, y se para si cierras esta pestaña.</p>
+        <label class="small">App Password de Bluesky de esta cuenta
+          <input id="localAppPw" type="password" placeholder="xxxx-xxxx-xxxx-xxxx" autocomplete="off" />
+        </label>
+        <p class="muted tiny">Se guarda solo en este dispositivo, nunca en Supabase ni en ningún servidor
+          nuestro. Genérala en Bluesky → Configuración → Privacidad y seguridad → Contraseñas de aplicación.</p>
+        <div class="row mt">
+          <button id="localRunBtn" class="btn primary block">▶️ Ejecutar aquí</button>
+          <button id="localStopBtn" class="btn" hidden>⏹ Parar</button>
+        </div>
+        <div id="localStatus" class="muted tiny mt" hidden></div>
+        <pre id="localLog" class="locallog" hidden></pre>
+      </div>
+
       <div class="card danger">
         <button id="panicBtn" class="btn block panic">🛑 PARAR TODO (todos los robots)</button>
         <button id="deleteBotBtn" class="btn block ghost">Eliminar esta cuenta del panel</button>

@@ -28,3 +28,15 @@ export const isExpired = () => !s.expires_at || (s.expires_at - 60) < Math.floor
 
 export function setActiveBot(id) { s.activeBot = id; save(); }
 export const activeBot = () => s.activeBot;
+
+// App Password de Bluesky para el "modo local" (emergencia). Aparte de la
+// sesión: nunca se manda a Supabase ni a ningún servidor nuestro, solo se usa
+// para hablar directo con la API de Bluesky desde este navegador.
+const LOCAL_PW_KEY = 'bskytools.localPw';
+function loadLocalPasswords() { try { return JSON.parse(localStorage.getItem(LOCAL_PW_KEY) || '{}'); } catch { return {}; } }
+export function getLocalAppPassword(botId) { return loadLocalPasswords()[botId] || ''; }
+export function setLocalAppPassword(botId, pw) {
+  const m = loadLocalPasswords();
+  if (pw) m[botId] = pw; else delete m[botId];
+  localStorage.setItem(LOCAL_PW_KEY, JSON.stringify(m));
+}

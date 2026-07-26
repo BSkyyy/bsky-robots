@@ -1,6 +1,7 @@
 import { SUPABASE_URL, SUPABASE_ANON } from './supabase-config.js';
 import { supa, signInPassword, refreshToken } from './lib/supa.js';
 import { findBigFollowers, getProfile } from './lib/bsky.js';
+import { processBot } from './lib/robot.js';
 import { barChart, lineChart } from './charts.js';
 import * as store from './store.js';
 
@@ -326,6 +327,7 @@ function renderSettings() {
   $('skipDeadDays').value = active.skip_dead_days; $('dailyCap').value = active.daily_cap ?? 0;
   $('hourStart').value = active.active_hour_start ?? 8; $('hourEnd').value = active.active_hour_end ?? 23;
   $('dryRun').checked = active.dry_run; $('botEnabled').checked = active.enabled;
+  $('localAppPw').value = store.getLocalAppPassword(active.id);
   drawZones(); updateLabels();
 }
 function pctOf(v, lo, hi) { return Math.max(0, Math.min(100, ((v - lo) / (hi - lo)) * 100)); }
@@ -379,6 +381,51 @@ $('dryRun').addEventListener('change', () => patchBot({ dry_run: $('dryRun').che
 $('botEnabled').addEventListener('change', () => patchBot({ enabled: $('botEnabled').checked }));
 $('panicBtn').addEventListener('click', async () => { if (!confirm('¿Parar TODOS los robots?')) return; try { await db().update('bots', { enabled: false }, `owner=eq.${store.userId()}`); toast('🛑 Todos parados'); await loadBots(); } catch (e) { toast(e.message); } });
 $('deleteBotBtn').addEventListener('click', async () => { if (!confirm('¿Eliminar @' + active.handle + ' del panel? (No borra la cuenta de Bluesky)')) return; try { await db().remove('bots', `id=eq.${active.id}`); store.setActiveBot(''); await loadBots(); } catch (e) { toast(e.message); } });
+
+// ---- modo local (emergencia): corre el robot en ESTE navegador, sin GitHub Actions ----
+$('localAppPw').addEventListener('input', () => { if (active) store.setLocalAppPassword(active.id, $('localAppPw').value.trim()); });
+
+let localRunning = false, localStopFlag = false;
+function localLog(msg) {
+  const box = $('localLog'); box.hidden = false;
+  box.textContent += (box.textContent ? '\n' : '') + msg;
+  box.scrollTop = box.scrollHeight;
+}
+$('localRunBtn').addEventListener('click', async () => {
+  if (!active || localRunning) return;
+  const pw = $('localAppPw').value.trim();
+  if (!pw) { toast('Falta la App Password de Bluesky.'); $('localAppPw').focus(); return; }
+  store.setLocalAppPassword(active.id, pw);
+
+  localRunning = true; localStopFlag = false;
+  $('localRunBtn').disabled = true; $('localRunBtn').textContent = '⏳ Ejecutando…';
+  $('localStopBtn').hidden = false; $('localStopBtn').disabled = false; $('localStopBtn').textContent = '⏹ Parar';
+  $('localLog').hidden = false; $('localLog').textContent = '';
+  const st = $('localStatus'); st.hidden = false; st.textContent = 'Corriendo en este navegador…';
+
+  try {
+    const run = await processBot(active, { handle: active.handle, appPassword: pw }, db(), {
+      onLog: localLog, shouldStop: () => localStopFlag,
+    });
+    st.textContent = run
+      ? `✅ ${run.liked} likes · ${run.already} ya · ${run.skipped_rule} filtrados · ${run.no_post} sin posts`
+      : '🌙 Fuera de la ventana horaria: no ha hecho nada.';
+    toast('✓ Modo local terminado');
+    await loadActiveData(); renderAll();
+  } catch (e) {
+    localLog('❌ ' + e.message);
+    st.textContent = '❌ Error: ' + e.message;
+    toast('Error: ' + e.message);
+  } finally {
+    localRunning = false;
+    $('localRunBtn').disabled = false; $('localRunBtn').textContent = '▶️ Ejecutar aquí';
+    $('localStopBtn').hidden = true;
+  }
+});
+$('localStopBtn').addEventListener('click', () => {
+  localStopFlag = true; $('localStopBtn').disabled = true; $('localStopBtn').textContent = '⏳ Deteniendo…';
+  $('localStatus').textContent = 'Deteniendo… (termina el like en curso primero)';
+});
 
 function fmtIv(m) { return m < 60 ? `cada ${m} min` : (m % 60 === 0 ? `cada ${m / 60} h` : `cada ${Math.floor(m / 60)}h ${m % 60}m`); }
 

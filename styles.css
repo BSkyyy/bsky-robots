@@ -35,6 +35,8 @@ main.view { padding-top: 12px; }
 
 .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: 18px; box-shadow: var(--shadow); margin-bottom: 14px; animation: rise .35s cubic-bezier(.2,.8,.2,1) both; }
 .card.danger { border-color: color-mix(in srgb, var(--err) 30%, var(--line)); }
+.card.emergency { border-color: color-mix(in srgb, var(--warn) 35%, var(--line)); }
+.locallog { max-height: 220px; overflow-y: auto; background: var(--bg2); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 10px 12px; margin-top: 10px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.5; color: var(--muted); white-space: pre-wrap; }
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
 h1 { font-size: 23px; margin: 0 0 8px; letter-spacing: -.5px; }
 h2 { font-size: 17px; margin: 0 0 6px; letter-spacing: -.2px; }
