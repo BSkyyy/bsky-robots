@@ -391,9 +391,23 @@ function localLog(msg) {
   box.textContent += (box.textContent ? '\n' : '') + msg;
   box.scrollTop = box.scrollHeight;
 }
+// Si el panel tiene configurada esta cuenta en el servidor (api/local-creds),
+// no hace falta teclear nada: se pide sola, autorizado con la sesión actual.
+async function fetchServerAppPassword(handle) {
+  try {
+    const r = await fetch('/api/local-creds', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + store.token() },
+      body: JSON.stringify({ handle }),
+    });
+    if (!r.ok) return '';
+    return (await r.json()).appPassword || '';
+  } catch { return ''; }
+}
 $('localRunBtn').addEventListener('click', async () => {
   if (!active || localRunning) return;
-  const pw = $('localAppPw').value.trim();
+  let pw = $('localAppPw').value.trim();
+  if (!pw) pw = await fetchServerAppPassword(active.handle);
   if (!pw) { toast('Falta la App Password de Bluesky.'); $('localAppPw').focus(); return; }
   store.setLocalAppPassword(active.id, pw);
 
