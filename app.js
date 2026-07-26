@@ -132,6 +132,7 @@ function goToView(view) {
   document.querySelectorAll('.seg').forEach((s) => s.classList.toggle('active', s.dataset.view === view));
   document.querySelectorAll('.screen').forEach((s) => s.hidden = s.dataset.screen !== view);
   if (view === 'analytics') renderAnalytics();
+  if (view === 'sos') renderSOS();
 }
 document.querySelectorAll('.seg').forEach((seg) => seg.addEventListener('click', () => goToView(seg.dataset.view)));
 
@@ -327,7 +328,6 @@ function renderSettings() {
   $('skipDeadDays').value = active.skip_dead_days; $('dailyCap').value = active.daily_cap ?? 0;
   $('hourStart').value = active.active_hour_start ?? 8; $('hourEnd').value = active.active_hour_end ?? 23;
   $('dryRun').checked = active.dry_run; $('botEnabled').checked = active.enabled;
-  $('localAppPw').value = store.getLocalAppPassword(active.id);
   drawZones(); updateLabels();
 }
 function pctOf(v, lo, hi) { return Math.max(0, Math.min(100, ((v - lo) / (hi - lo)) * 100)); }
@@ -382,16 +382,17 @@ $('botEnabled').addEventListener('change', () => patchBot({ enabled: $('botEnabl
 $('panicBtn').addEventListener('click', async () => { if (!confirm('¿Parar TODOS los robots?')) return; try { await db().update('bots', { enabled: false }, `owner=eq.${store.userId()}`); toast('🛑 Todos parados'); await loadBots(); } catch (e) { toast(e.message); } });
 $('deleteBotBtn').addEventListener('click', async () => { if (!confirm('¿Eliminar @' + active.handle + ' del panel? (No borra la cuenta de Bluesky)')) return; try { await db().remove('bots', `id=eq.${active.id}`); store.setActiveBot(''); await loadBots(); } catch (e) { toast(e.message); } });
 
-// ---- modo local (emergencia): corre el robot en ESTE navegador, sin GitHub Actions ----
-$('localAppPw').addEventListener('input', () => { if (active) store.setLocalAppPassword(active.id, $('localAppPw').value.trim()); });
-
-let localRunning = false, localStopFlag = false;
-function localLog(msg) {
-  const box = $('localLog'); box.hidden = false;
-  box.textContent += (box.textContent ? '\n' : '') + msg;
-  box.scrollTop = box.scrollHeight;
+// ---- SOS: modo local (emergencia), UNA tarjeta por cuenta, independientes ----
+// Estado por bot (no global): así se puede correr guyfroms Y softtguy a la
+// vez, o cambiar de cuenta activa arriba, sin que una ejecución interfiera
+// con otra ni con lo que se ve en Ajustes/Monitor.
+const sosState = new Map(); // bot.id -> { running, stopFlag }
+function sosStateOf(id) {
+  if (!sosState.has(id)) sosState.set(id, { running: false, stopFlag: false });
+  return sosState.get(id);
 }
-// Si el panel tiene configurada esta cuenta en el servidor (api/local-creds),
+
+// Si el panel tiene esta cuenta configurada en el servidor (api/local-creds),
 // no hace falta teclear nada: se pide sola, autorizado con la sesión actual.
 async function fetchServerAppPassword(handle) {
   try {
@@ -404,42 +405,71 @@ async function fetchServerAppPassword(handle) {
     return (await r.json()).appPassword || '';
   } catch { return ''; }
 }
-$('localRunBtn').addEventListener('click', async () => {
-  if (!active || localRunning) return;
-  let pw = $('localAppPw').value.trim();
-  if (!pw) pw = await fetchServerAppPassword(active.handle);
-  if (!pw) { toast('Falta la App Password de Bluesky.'); $('localAppPw').focus(); return; }
-  store.setLocalAppPassword(active.id, pw);
 
-  localRunning = true; localStopFlag = false;
-  $('localRunBtn').disabled = true; $('localRunBtn').textContent = '⏳ Ejecutando…';
-  $('localStopBtn').hidden = false; $('localStopBtn').disabled = false; $('localStopBtn').textContent = '⏹ Parar';
-  $('localLog').hidden = false; $('localLog').textContent = '';
-  const st = $('localStatus'); st.hidden = false; st.textContent = 'Corriendo en este navegador…';
+function renderSOS() {
+  $('sosList').replaceChildren(...bots.map(sosCard));
+}
 
-  try {
-    const run = await processBot(active, { handle: active.handle, appPassword: pw }, db(), {
-      onLog: localLog, shouldStop: () => localStopFlag,
-    });
-    st.textContent = run
-      ? `✅ ${run.liked} likes · ${run.already} ya · ${run.skipped_rule} filtrados · ${run.no_post} sin posts`
-      : '🌙 Fuera de la ventana horaria: no ha hecho nada.';
-    toast('✓ Modo local terminado');
-    await loadActiveData(); renderAll();
-  } catch (e) {
-    localLog('❌ ' + e.message);
-    st.textContent = '❌ Error: ' + e.message;
-    toast('Error: ' + e.message);
-  } finally {
-    localRunning = false;
-    $('localRunBtn').disabled = false; $('localRunBtn').textContent = '▶️ Ejecutar aquí';
-    $('localStopBtn').hidden = true;
-  }
-});
-$('localStopBtn').addEventListener('click', () => {
-  localStopFlag = true; $('localStopBtn').disabled = true; $('localStopBtn').textContent = '⏳ Deteniendo…';
-  $('localStatus').textContent = 'Deteniendo… (termina el like en curso primero)';
-});
+function sosCard(bot) {
+  const st = sosStateOf(bot.id);
+  const pwInput = el('input', { type: 'password', placeholder: 'xxxx-xxxx-xxxx-xxxx', autocomplete: 'off', value: store.getLocalAppPassword(bot.id) });
+  pwInput.addEventListener('input', () => store.setLocalAppPassword(bot.id, pwInput.value.trim()));
+
+  const runBtn = el('button', { class: 'btn primary' }, st.running ? '⏳ Ejecutando…' : '▶️ Ejecutar aquí');
+  runBtn.disabled = st.running;
+  const stopBtn = el('button', { class: 'btn' }, '⏹ Parar');
+  stopBtn.hidden = !st.running;
+  const statusEl = el('div', { class: 'muted tiny mt' }); statusEl.hidden = true;
+  const logEl = el('pre', { class: 'locallog' }); logEl.hidden = true;
+  const appendLog = (msg) => { logEl.hidden = false; logEl.textContent += (logEl.textContent ? '\n' : '') + msg; logEl.scrollTop = logEl.scrollHeight; };
+
+  runBtn.addEventListener('click', async () => {
+    if (st.running) return;
+    let pw = pwInput.value.trim();
+    if (!pw) pw = await fetchServerAppPassword(bot.handle);
+    if (!pw) { toast('Falta la App Password de @' + bot.handle); pwInput.focus(); return; }
+    store.setLocalAppPassword(bot.id, pw); pwInput.value = pw;
+
+    st.running = true; st.stopFlag = false;
+    runBtn.disabled = true; runBtn.textContent = '⏳ Ejecutando…';
+    stopBtn.hidden = false; stopBtn.disabled = false; stopBtn.textContent = '⏹ Parar';
+    logEl.hidden = false; logEl.textContent = '';
+    statusEl.hidden = false; statusEl.textContent = 'Corriendo en este navegador…';
+
+    try {
+      const run = await processBot(bot, { handle: bot.handle, appPassword: pw }, db(), {
+        onLog: appendLog, shouldStop: () => st.stopFlag,
+      });
+      statusEl.textContent = run
+        ? `✅ ${run.liked} likes · ${run.already} ya · ${run.skipped_rule} filtrados · ${run.no_post} sin posts`
+        : '🌙 Fuera de la ventana horaria: no ha hecho nada.';
+      toast('✓ @' + bot.handle + ' terminado en local');
+      if (active && active.id === bot.id) { await loadActiveData(); renderAll(); }
+    } catch (e) {
+      appendLog('❌ ' + e.message);
+      statusEl.textContent = '❌ Error: ' + e.message;
+      toast('Error en @' + bot.handle + ': ' + e.message);
+    } finally {
+      st.running = false;
+      runBtn.disabled = false; runBtn.textContent = '▶️ Ejecutar aquí';
+      stopBtn.hidden = true;
+    }
+  });
+  stopBtn.addEventListener('click', () => {
+    st.stopFlag = true; stopBtn.disabled = true; stopBtn.textContent = '⏳ Deteniendo…';
+    statusEl.textContent = 'Deteniendo… (termina el like en curso primero)';
+  });
+
+  return el('div', { class: 'card emergency' }, [
+    el('div', { class: 'camp-top' }, [
+      av(bot.avatar),
+      el('div', { class: 'camp-id' }, [el('div', { class: 'camp-name' }, bot.display_name || bot.handle), el('div', { class: 'camp-handle' }, '@' + bot.handle)]),
+    ]),
+    el('label', { class: 'small mt' }, ['App Password de Bluesky', pwInput]),
+    el('div', { class: 'row mt' }, [runBtn, stopBtn]),
+    statusEl, logEl,
+  ]);
+}
 
 function fmtIv(m) { return m < 60 ? `cada ${m} min` : (m % 60 === 0 ? `cada ${m / 60} h` : `cada ${Math.floor(m / 60)}h ${m % 60}m`); }
 
