@@ -2,6 +2,7 @@ import { SUPABASE_URL, SUPABASE_ANON } from './supabase-config.js';
 import { supa, signInPassword, refreshToken } from './lib/supa.js';
 import { findBigFollowers, getProfile } from './lib/bsky.js';
 import { processBot } from './lib/robot.js';
+import { pruneNonFollowers } from './lib/prune.js';
 import { barChart, lineChart } from './charts.js';
 import * as store from './store.js';
 
@@ -86,8 +87,22 @@ async function loadActiveData() {
     const conv = await db().select('target_conversion', `bot_id=eq.${active.id}&select=*`).catch(() => []);
     const cmap = new Map(conv.map((c) => [c.target_id, c]));
     targets.forEach((t) => { t._conv = cmap.get(t.id); });
-    const sum = await db().select('bot_summary', `bot_id=eq.${active.id}&select=*`).catch(() => []);
-    summary = sum[0] || {};
+    if (active.action_mode === 'follow') {
+      // bot_summary es una vista solo sobre `likes`; en modo follow lo
+      // calculamos aquí mismo desde `follows`, con la misma forma de campos.
+      const rows = await db().selectAll('follows', `bot_id=eq.${active.id}&select=followed_back,followed_back_checked_at,created_at`).catch(() => []);
+      const checked = rows.filter((r) => r.followed_back_checked_at).length;
+      const back = rows.filter((r) => r.followed_back).length;
+      const dayAgo = Date.now() - 86400000;
+      summary = {
+        likes_totales: rows.length,
+        likes_24h: rows.filter((r) => new Date(r.created_at).getTime() > dayAgo).length,
+        follow_back_pct: checked ? Math.round((100 * back) / checked * 10) / 10 : null,
+      };
+    } else {
+      const sum = await db().select('bot_summary', `bot_id=eq.${active.id}&select=*`).catch(() => []);
+      summary = sum[0] || {};
+    }
     const since = localDayStr(active.tz_offset_min, Date.now() - 90 * 86400000);
     dailyRows = await db().select('bot_daily', `bot_id=eq.${active.id}&day=gte.${since}&order=day.asc&select=day,followers_count,likes_given,follow_backs`).catch(() => []);
     fbItems = []; fbOffset = 0; fbDone = false;
@@ -133,6 +148,7 @@ function goToView(view) {
   document.querySelectorAll('.screen').forEach((s) => s.hidden = s.dataset.screen !== view);
   if (view === 'analytics') renderAnalytics();
   if (view === 'sos') renderSOS();
+  if (view === 'prune') renderPrune();
 }
 document.querySelectorAll('.seg').forEach((seg) => seg.addEventListener('click', () => goToView(seg.dataset.view)));
 
@@ -145,12 +161,16 @@ function renderAll() {
 // ---- monitor ----
 function renderMonitor() {
   if (!active) return;
+  const followMode = active.action_mode === 'follow';
+  const actionWord = followMode ? 'follows' : 'likes';
   $('dryBanner').hidden = !active.dry_run;
-  $('dryBanner').textContent = '🧪 Modo simulación: el robot decide a quién daría like pero no lo da. Apágalo en Ajustes para ir en vivo.';
+  $('dryBanner').textContent = followMode
+    ? '🧪 Modo simulación: el robot decide a quién seguiría pero no lo hace. Apágalo en Ajustes para ir en vivo.'
+    : '🧪 Modo simulación: el robot decide a quién daría like pero no lo da. Apágalo en Ajustes para ir en vivo.';
   const next = nextRunText();
   $('hero').replaceChildren(
-    el('div', { class: 'big' }, [fmt(summary?.likes_totales || 0), ' ', el('small', {}, 'likes · @' + active.handle.replace(/\.bsky\.social$/, ''))]),
-    el('div', { class: 'sub' }, summary?.follow_back_pct != null ? `${summary.follow_back_pct}% te siguen ya · hoy ${fmt(likesHoy())} likes` : 'Aún sin datos de conversión.'),
+    el('div', { class: 'big' }, [fmt(summary?.likes_totales || 0), ' ', el('small', {}, actionWord + ' · @' + active.handle.replace(/\.bsky\.social$/, ''))]),
+    el('div', { class: 'sub' }, summary?.follow_back_pct != null ? `${summary.follow_back_pct}% te siguen ya · hoy ${fmt(likesHoy())} ${actionWord}` : 'Aún sin datos de conversión.'),
     el('div', { class: 'pills' }, [
       el('span', { class: 'pill' }, `🎯 ${targets.length} objetivos`),
       el('span', { class: 'pill' }, `⚡ ${active.likes_per_run_min}–${active.likes_per_run_max} ${fmtIv(active.interval_minutes)}`),
@@ -177,7 +197,7 @@ function targetCard(t) {
     ]),
     el('div', { class: 'bar' }, el('i', { style: 'width:' + pct + '%' })),
     el('div', { class: 'camp-meta' }, [
-      el('span', {}, [el('b', {}, fmt(t.liked || 0)), ' likes']),
+      el('span', {}, [el('b', {}, fmt(t.liked || 0)), active?.action_mode === 'follow' ? ' follows' : ' likes']),
       fb != null ? el('span', { class: 'fb' }, [el('b', {}, fb + '%'), ' te siguen']) : el('span', {}, ''),
       el('span', {}, total ? `faltan ~${fmt(Math.max(0, total - t.handled))}` : ''),
     ]),
@@ -328,6 +348,7 @@ function renderSettings() {
   $('skipDeadDays').value = active.skip_dead_days; $('dailyCap').value = active.daily_cap ?? 0;
   $('hourStart').value = active.active_hour_start ?? 8; $('hourEnd').value = active.active_hour_end ?? 23;
   $('dryRun').checked = active.dry_run; $('botEnabled').checked = active.enabled;
+  $('followMode').checked = active.action_mode === 'follow';
   drawZones(); updateLabels();
 }
 function pctOf(v, lo, hi) { return Math.max(0, Math.min(100, ((v - lo) / (hi - lo)) * 100)); }
@@ -379,6 +400,7 @@ $('saveQuality').addEventListener('click', () => patchBot({
 }));
 $('dryRun').addEventListener('change', () => patchBot({ dry_run: $('dryRun').checked }));
 $('botEnabled').addEventListener('change', () => patchBot({ enabled: $('botEnabled').checked }));
+$('followMode').addEventListener('change', () => patchBot({ action_mode: $('followMode').checked ? 'follow' : 'like' }));
 $('panicBtn').addEventListener('click', async () => { if (!confirm('¿Parar TODOS los robots?')) return; try { await db().update('bots', { enabled: false }, `owner=eq.${store.userId()}`); toast('🛑 Todos parados'); await loadBots(); } catch (e) { toast(e.message); } });
 $('deleteBotBtn').addEventListener('click', async () => { if (!confirm('¿Eliminar @' + active.handle + ' del panel? (No borra la cuenta de Bluesky)')) return; try { await db().remove('bots', `id=eq.${active.id}`); store.setActiveBot(''); await loadBots(); } catch (e) { toast(e.message); } });
 
@@ -466,6 +488,81 @@ function sosCard(bot) {
       el('div', { class: 'camp-id' }, [el('div', { class: 'camp-name' }, bot.display_name || bot.handle), el('div', { class: 'camp-handle' }, '@' + bot.handle)]),
     ]),
     el('label', { class: 'small mt' }, ['App Password de Bluesky', pwInput]),
+    el('div', { class: 'row mt' }, [runBtn, stopBtn]),
+    statusEl, logEl,
+  ]);
+}
+
+// ---- LIMPIEZA: unfollow a quien no te sigue de vuelta, por cuenta ----
+const pruneState = new Map(); // bot.id -> { running, stopFlag }
+function pruneStateOf(id) {
+  if (!pruneState.has(id)) pruneState.set(id, { running: false, stopFlag: false });
+  return pruneState.get(id);
+}
+
+function renderPrune() {
+  $('pruneList').replaceChildren(...bots.map(pruneCard));
+}
+
+function pruneCard(bot) {
+  const st = pruneStateOf(bot.id);
+  const pwInput = el('input', { type: 'password', placeholder: 'xxxx-xxxx-xxxx-xxxx', autocomplete: 'off', value: store.getLocalAppPassword(bot.id) });
+  pwInput.addEventListener('input', () => store.setLocalAppPassword(bot.id, pwInput.value.trim()));
+
+  const dryInput = el('input', { type: 'checkbox' }); dryInput.checked = true;
+
+  const runBtn = el('button', { class: 'btn primary' }, st.running ? '⏳ Ejecutando…' : '▶️ Empezar');
+  runBtn.disabled = st.running;
+  const stopBtn = el('button', { class: 'btn' }, '⏹ Parar');
+  stopBtn.hidden = !st.running;
+  const statusEl = el('div', { class: 'muted tiny mt' }); statusEl.hidden = true;
+  const logEl = el('pre', { class: 'locallog' }); logEl.hidden = true;
+  const appendLog = (msg) => { logEl.hidden = false; logEl.textContent += (logEl.textContent ? '\n' : '') + msg; logEl.scrollTop = logEl.scrollHeight; };
+
+  runBtn.addEventListener('click', async () => {
+    if (st.running) return;
+    let pw = pwInput.value.trim();
+    if (!pw) pw = await fetchServerAppPassword(bot.handle);
+    if (!pw) { toast('Falta la App Password de @' + bot.handle); pwInput.focus(); return; }
+    store.setLocalAppPassword(bot.id, pw); pwInput.value = pw;
+
+    const dry = dryInput.checked;
+    if (!dry && !confirm(`¿Seguro? Vas a dejar de seguir DE VERDAD a quien no te siga de vuelta en @${bot.handle}.`)) return;
+
+    st.running = true; st.stopFlag = false;
+    runBtn.disabled = true; runBtn.textContent = '⏳ Ejecutando…';
+    stopBtn.hidden = false; stopBtn.disabled = false; stopBtn.textContent = '⏹ Parar';
+    logEl.hidden = false; logEl.textContent = '';
+    statusEl.hidden = false; statusEl.textContent = 'Corriendo en este navegador…';
+
+    try {
+      const r = await pruneNonFollowers({ handle: bot.handle, appPassword: pw }, {
+        onLog: appendLog, shouldStop: () => st.stopFlag, dryRun: dry,
+      });
+      statusEl.textContent = `✅ ${r.unfollowed} ${dry ? 'a quitar' : 'quitados'} · ${r.kept} mutuos · ${r.total} en total`;
+      toast('✓ @' + bot.handle + ' terminado');
+    } catch (e) {
+      appendLog('❌ ' + e.message);
+      statusEl.textContent = '❌ Error: ' + e.message;
+      toast('Error en @' + bot.handle + ': ' + e.message);
+    } finally {
+      st.running = false;
+      runBtn.disabled = false; runBtn.textContent = '▶️ Empezar';
+      stopBtn.hidden = true;
+    }
+  });
+  stopBtn.addEventListener('click', () => {
+    st.stopFlag = true; stopBtn.disabled = true; stopBtn.textContent = '⏳ Deteniendo…';
+    statusEl.textContent = 'Deteniendo…';
+  });
+
+  return el('div', { class: 'card emergency' }, [
+    el('div', { class: 'camp-top' }, [
+      av(bot.avatar),
+      el('div', { class: 'camp-id' }, [el('div', { class: 'camp-name' }, bot.display_name || bot.handle), el('div', { class: 'camp-handle' }, '@' + bot.handle)]),
+    ]),
+    el('label', { class: 'small mt' }, ['App Password de Bluesky', pwInput]),
+    el('label', { class: 'switch' }, [dryInput, el('span', {}, 'Simular primero (no quita a nadie de verdad)')]),
     el('div', { class: 'row mt' }, [runBtn, stopBtn]),
     statusEl, logEl,
   ]);

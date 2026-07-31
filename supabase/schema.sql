@@ -53,6 +53,7 @@ create table if not exists bots (
   auto_priority    boolean not null default true,    -- 🧠 dar más presupuesto a lo que convierte
   no_overlap       boolean not null default true,    -- no likear a quien ya likeó otro robot tuyo
   dry_run          boolean not null default true,    -- 🧪 simulación: decide pero NO da el like
+  action_mode      text not null default 'like',     -- 'like' o 'follow': misma cola de objetivos, distinta acción
 
   -- planificación + métricas propias
   last_run_at           timestamptz,
@@ -104,6 +105,27 @@ create index if not exists likes_bot_time on likes (bot_id, created_at);
 create index if not exists likes_target on likes (target_id);
 create index if not exists likes_followback on likes (bot_id, followed_back);
 create index if not exists likes_owner_subject on likes (owner, subject_did);
+
+-- ---- follows (memoria + analítica del modo "seguir") -----------------------
+-- Misma forma que `likes`, para bots con action_mode = 'follow'. follow_uri
+-- es el AT-URI del registro de follow (hace falta para poder dejar de
+-- seguir más tarde con com.atproto.repo.deleteRecord).
+create table if not exists follows (
+  id            bigint generated always as identity primary key,
+  owner         uuid not null references auth.users(id) on delete cascade,
+  bot_id        uuid not null references bots(id) on delete cascade,
+  target_id     uuid references targets(id) on delete set null,
+  subject_did   text not null,
+  subject_handle text,
+  follow_uri    text,
+  created_at    timestamptz not null default now(),
+  followed_back            boolean,
+  followed_back_checked_at timestamptz,
+  unique (bot_id, subject_did)
+);
+create index if not exists follows_bot_time on follows (bot_id, created_at);
+create index if not exists follows_target on follows (target_id);
+create index if not exists follows_followback on follows (bot_id, followed_back);
 
 -- ---- exclusions (no likear nunca) -----------------------------------------
 create table if not exists exclusions (
@@ -167,7 +189,7 @@ create table if not exists bot_daily (
 do $$
 declare t text;
 begin
-  foreach t in array array['bots','targets','likes','exclusions','suggestions','runs','bot_daily'] loop
+  foreach t in array array['bots','targets','likes','follows','exclusions','suggestions','runs','bot_daily'] loop
     execute format('alter table %I enable row level security', t);
     execute format($f$create policy "own_all_%1$s" on %1$s using (owner = auth.uid()) with check (owner = auth.uid())$f$, t);
   end loop;

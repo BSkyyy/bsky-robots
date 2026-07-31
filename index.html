@@ -47,6 +47,7 @@
       <button class="seg" data-view="analytics">📈 Analítica</button>
       <button class="seg" data-view="settings">⚙️ Ajustes</button>
       <button class="seg" data-view="sos">🆘 SOS</button>
+      <button class="seg" data-view="prune">🧹 Limpieza</button>
     </nav>
 
     <!-- MONITOR -->
@@ -191,6 +192,14 @@
       </div>
 
       <div class="card">
+        <h2>🎬 Acción</h2>
+        <p class="muted">Misma cola de objetivos y mismos filtros de arriba — decide qué hace con cada persona.</p>
+        <label class="switch big"><input type="checkbox" id="followMode" /><span>Seguir en vez de dar like</span></label>
+        <p class="muted tiny">Apagado (por defecto) = da like a un post reciente, como hasta ahora. Encendido =
+          sigue la cuenta directamente (no hace falta que tenga posts).</p>
+      </div>
+
+      <div class="card">
         <h2>🧪 Estado del robot</h2>
         <label class="switch big"><input type="checkbox" id="dryRun" /><span>Modo simulación (no da likes de verdad)</span></label>
         <p class="muted tiny">Déjalo en simulación hasta que estés conforme con los objetivos y el ritmo. Luego apágalo para ir en vivo.</p>
@@ -213,6 +222,17 @@
           para si cierras esta pestaña.</p>
       </div>
       <div id="sosList"></div>
+    </section>
+
+    <!-- LIMPIEZA: unfollow a quien no te sigue de vuelta, por cuenta -->
+    <section class="screen" data-screen="prune" hidden>
+      <div class="card">
+        <h2>🧹 Limpiar a quien no te sigue</h2>
+        <p class="muted">Repasa a quién sigue cada cuenta, comprueba quién te sigue de vuelta, y deja de
+          seguir a quien no lo hace. Corre en este navegador, cuenta por cuenta, con simulación primero por
+          defecto para que veas qué haría antes de tocar nada de verdad.</p>
+      </div>
+      <div id="pruneList"></div>
     </section>
   </main>
 
