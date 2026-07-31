@@ -1,7 +1,7 @@
 // sw.js — cachea el "app shell" para que la PWA abra al instante. Las llamadas
 // a Supabase y a la API de Bluesky (otros dominios) NO se cachean.
 
-const CACHE = 'bskytools-v9';
+const CACHE = 'bskytools-v10';
 const SHELL = [
   './', './index.html', './styles.css', './app.js', './store.js', './charts.js',
   './supabase-config.js', './lib/supa.js', './lib/bsky.js', './lib/strategy.js', './lib/robot.js', './lib/prune.js',

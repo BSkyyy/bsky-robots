@@ -510,6 +510,8 @@ function pruneCard(bot) {
   pwInput.addEventListener('input', () => store.setLocalAppPassword(bot.id, pwInput.value.trim()));
 
   const dryInput = el('input', { type: 'checkbox' }); dryInput.checked = true;
+  const pauseMinInput = el('input', { type: 'number', min: '1', max: '120', value: '5' });
+  const pauseMaxInput = el('input', { type: 'number', min: '1', max: '300', value: '12' });
 
   const runBtn = el('button', { class: 'btn primary' }, st.running ? '⏳ Ejecutando…' : '▶️ Empezar');
   runBtn.disabled = st.running;
@@ -535,9 +537,14 @@ function pruneCard(bot) {
     logEl.hidden = false; logEl.textContent = '';
     statusEl.hidden = false; statusEl.textContent = 'Corriendo en este navegador…';
 
+    const pauseMin = Math.max(1, +pauseMinInput.value || 5);
+    const pauseMax = Math.max(pauseMin, +pauseMaxInput.value || 12);
+    pauseMinInput.value = pauseMin; pauseMaxInput.value = pauseMax;
+
     try {
       const r = await pruneNonFollowers({ handle: bot.handle, appPassword: pw }, {
         onLog: appendLog, shouldStop: () => st.stopFlag, dryRun: dry,
+        pauseMinSec: pauseMin, pauseMaxSec: pauseMax,
       });
       statusEl.textContent = `✅ ${r.unfollowed} ${dry ? 'a quitar' : 'quitados'} · ${r.kept} mutuos · ${r.total} en total`;
       toast('✓ @' + bot.handle + ' terminado');
@@ -563,6 +570,12 @@ function pruneCard(bot) {
     ]),
     el('label', { class: 'small mt' }, ['App Password de Bluesky', pwInput]),
     el('label', { class: 'switch' }, [dryInput, el('span', {}, 'Simular primero (no quita a nadie de verdad)')]),
+    el('div', { class: 'setting-head mt' }, 'Pausa entre unfollows (s)'),
+    el('div', { class: 'row two' }, [
+      el('label', { class: 'small' }, ['Mín', pauseMinInput]),
+      el('label', { class: 'small' }, ['Máx', pauseMaxInput]),
+    ]),
+    el('p', { class: 'muted tiny' }, 'Aleatoria dentro de este rango en cada unfollow, para que no parezca un script.'),
     el('div', { class: 'row mt' }, [runBtn, stopBtn]),
     statusEl, logEl,
   ]);
