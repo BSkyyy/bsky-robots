@@ -37,4 +37,8 @@ jobs:
           BSKY_ACCOUNTS: ${{ secrets.BSKY_ACCOUNTS }}
           BSKY_SERVICE: ${{ vars.BSKY_SERVICE || 'https://bsky.social' }}
           FORCE: ${{ github.event.inputs.force || 'false' }}
+          # El robot para SOLO a los 8 min y cierra bien (guarda el run y la
+          # próxima cita). timeout-minutes queda como red de seguridad externa:
+          # si salta, es que algo se atascó, no el funcionamiento normal.
+          RUN_MINUTES: '8'
         run: node scripts/auto-like.mjs
