@@ -1,0 +1,38 @@
+name: Admin robots
+
+# Solo manual. Sirve para ver el estado real de los robots (que vive en
+# Supabase) y encenderlos/apagarlos sin entrar al panel, usando los Secrets que
+# ya existen en el repo. No da likes: solo lee y toca el interruptor.
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'status (informe) · enable · disable · due (forzar que le toque ya)'
+        required: true
+        default: 'status'
+        type: choice
+        options: [status, enable, disable, due]
+      bot:
+        description: 'Handle del robot (vacío o "all" = todos)'
+        required: false
+        default: 'all'
+
+jobs:
+  admin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Administrar
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          SUPABASE_OWNER_ID: ${{ secrets.SUPABASE_OWNER_ID }}
+          BSKY_ACCOUNTS: ${{ secrets.BSKY_ACCOUNTS }}
+          ACTION: ${{ github.event.inputs.action }}
+          BOT: ${{ github.event.inputs.bot }}
+        run: node scripts/admin.mjs
