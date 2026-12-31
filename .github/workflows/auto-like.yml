@@ -4,7 +4,9 @@ on:
   # El cron despierta a menudo; cada robot decide si le toca (next_due_at con
   # jitter) y recoge el "Ejecutar ahora" (run_requested_at) que pone el panel.
   schedule:
-    - cron: '*/15 * * * *'
+    # Minutos fijos, no */15: GitHub desprioriza los */15. Solo 7-22 UTC, que es
+    # la ventana horaria del robot en Madrid.
+    - cron: '5,35 7-22 * * *'
   workflow_dispatch:
     inputs:
       force:
@@ -23,7 +25,7 @@ jobs:
     # ante un error persistente de la API) puede correr hasta las 6h (máximo de
     # GitHub) y agotar la cuota mensual de minutos en un solo run. El cron es
     # cada 15 min, así que 10 min de margen es de sobra para un ciclo normal.
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -37,8 +39,8 @@ jobs:
           BSKY_ACCOUNTS: ${{ secrets.BSKY_ACCOUNTS }}
           BSKY_SERVICE: ${{ vars.BSKY_SERVICE || 'https://bsky.social' }}
           FORCE: ${{ github.event.inputs.force || 'false' }}
-          # El robot para SOLO a los 8 min y cierra bien (guarda el run y la
+          # El robot para SOLO a los 15 min y cierra bien (guarda el run y la
           # próxima cita). timeout-minutes queda como red de seguridad externa:
           # si salta, es que algo se atascó, no el funcionamiento normal.
-          RUN_MINUTES: '8'
+          RUN_MINUTES: '15'
         run: node scripts/auto-like.mjs

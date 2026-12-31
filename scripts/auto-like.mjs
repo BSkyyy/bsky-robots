@@ -10,7 +10,7 @@
 //   BSKY_ACCOUNTS  = JSON: [{"handle":"...","appPassword":"..."}]
 //   FORCE=true     = ignora la cadencia (botón "Ejecutar ahora")
 //   BSKY_SERVICE   = (opcional) https://bsky.social
-//   RUN_MINUTES    = (opcional) minutos de trabajo antes de cerrar limpio (8)
+//   RUN_MINUTES    = (opcional) minutos de trabajo antes de cerrar limpio (15)
 
 import { processBot } from '../lib/robot.js';
 import { supa } from '../lib/supa.js';
@@ -27,14 +27,18 @@ const force = String(FORCE).toLowerCase() === 'true';
 // registra el run ni actualiza next_due_at → queda "le toca" para siempre,
 // cada pasada del cron consume el timeout entero y la cuota mensual de Actions
 // se agota en días. Parando nosotros un poco antes, el cierre sí se ejecuta.
-const RUN_MS = Math.max(1, Number(RUN_MINUTES) || 8) * 60_000;
+const RUN_MS = Math.max(1, Number(RUN_MINUTES) || 15) * 60_000;
 const startedAt = Date.now();
 
 const log = (...a) => console.log(...a);
 const fail = (m) => { console.error('❌ ' + m); process.exit(1); };
 
-if (!SUPABASE_URL || !SUPABASE_SERVICE_KEY) fail('Faltan SUPABASE_URL / SUPABASE_SERVICE_KEY.');
-if (!SUPABASE_OWNER_ID) fail('Falta SUPABASE_OWNER_ID.');
+// Si faltan secrets, sale limpio en vez de fallar (no manda un correo de error
+// en cada despertar de un repo recién clonado).
+if (!SUPABASE_URL || !SUPABASE_SERVICE_KEY || !SUPABASE_OWNER_ID) {
+  log('Faltan secrets (SUPABASE_URL / SUPABASE_SERVICE_KEY / SUPABASE_OWNER_ID): no hago nada.');
+  process.exit(0);
+}
 
 const db = supa(SUPABASE_URL, SUPABASE_SERVICE_KEY);
 const accounts = JSON.parse(BSKY_ACCOUNTS || '[]');
